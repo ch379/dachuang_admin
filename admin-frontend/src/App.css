@@ -299,3 +299,13 @@ select option { color: #dcebf5; background: #0d1c2c; }
 .merge-scenario caption { text-align: left; padding-bottom: 4px; }
 .merge-scenario :is(th, td) { border-bottom: 1px solid rgba(130,200,255,.15); padding: 5px 3px; text-align: right; }
 .merge-scenario th:first-child { text-align: left; }
+.merge-scenario__calculation { padding: 8px; background: #102637; border-radius: 4px; }
+.merge-scenario summary { color: #aac3d7; font-size: 12px; cursor: pointer; }
+
+.intervention-assessment { font-size: 12px; color: #aac3d7; line-height: 1.45; }
+.intervention-assessment strong { color: #f5c249; }
+.intervention-assessment ul { padding-left: 17px; }
+.intervention-assessment dl { display: grid; gap: 8px; margin: 10px 0; }
+.intervention-assessment dt { color: #e4f0f8; font-weight: 600; }
+.intervention-assessment dd { margin: 2px 0; }
+.intervention-assessment__button { background: #102637; color: #e4f0f8; border: 1px solid #385469; border-radius: 4px; padding: 5px 8px; cursor: pointer; }

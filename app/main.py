@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_db, init_db
+from app.intervention_assessment import assess_signal_adjustment
 from app.merge_scenario import DEFAULT_RECEIVER, simulate_merge
 from ml.versioned_inference import VERSION
 from app.schemas import (
@@ -238,6 +239,14 @@ def direction_flows(
         if dataset_version != "旧版":
             return get_versioned_direction_flows(dataset_version, start_time, end_time)
         return get_direction_flows(db, start_time, end_time)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/intervention-assessment")
+def intervention_assessment(start: datetime, end: datetime, db: Session = Depends(get_db)) -> dict:
+    try:
+        return assess_signal_adjustment(db, VERSION, start, end)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

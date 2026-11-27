@@ -88,3 +88,8 @@ export async function fetchMergeScenario(params, signal) {
   const { data } = await api.get("/api/merge-scenario", { params, signal });
   return data;
 }
+
+export async function fetchInterventionAssessment(params, signal) {
+  const { data } = await api.get("/api/intervention-assessment", { params, signal });
+  return data;
+}
