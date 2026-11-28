@@ -244,9 +244,12 @@ def direction_flows(
 
 
 @app.get("/api/intervention-assessment")
-def intervention_assessment(start: datetime, end: datetime, db: Session = Depends(get_db)) -> dict:
+def intervention_assessment(
+    start: datetime, end: datetime, target: str = Query(default="stream:S01"),
+    db: Session = Depends(get_db),
+) -> dict:
     try:
-        return assess_signal_adjustment(db, VERSION, start, end)
+        return assess_signal_adjustment(db, VERSION, start, end, target)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

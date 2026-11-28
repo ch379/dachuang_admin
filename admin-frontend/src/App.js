@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import MergeScenario from "./MergeScenario";
 import InterventionAssessment from "./InterventionAssessment";
 import AMapLoader from "@amap/amap-jsapi-loader";
 import {
@@ -250,7 +249,6 @@ function App() {
   const [executedActions, setExecutedActions] = useState({});
   const [selectedInterventionTargetId, setSelectedInterventionTargetId] = useState("");
   const [showInterventionAssessment, setShowInterventionAssessment] = useState(false);
-  const [showDiversionScenario, setShowDiversionScenario] = useState(false);
   const [loadedPredictionContext, setLoadedPredictionContext] = useState({
     end: "",
     site: "",
@@ -1061,9 +1059,9 @@ function App() {
 
             <section className="merge-scenario" aria-labelledby="intervention-assessment-title">
               <div className="panel-head">
-                <h2 id="intervention-assessment-title">干预前影响评估</h2>
+                <h2 id="intervention-assessment-title">路网历史车流观察</h2>
               </div>
-              <p>康田路西向东 · 调整信号放行 · 使用地图当前时段</p>
+              <p>观察康田路与其他实测点的车流变化</p>
               <button
                 type="button"
                 className="intervention-assessment__button"
@@ -1071,7 +1069,7 @@ function App() {
                 disabled={!appliedRange.start || !appliedRange.end}
                 onClick={() => setShowInterventionAssessment((value) => !value)}
               >
-                {showInterventionAssessment ? "收起评估" : "查看能否评估"}
+                {showInterventionAssessment ? "收起图表" : "查看历史车流"}
               </button>
               {showInterventionAssessment ? (
                 <InterventionAssessment
@@ -1081,10 +1079,6 @@ function App() {
                 />
               ) : null}
             </section>
-            <details className="merge-scenario" onToggle={(event) => setShowDiversionScenario(event.currentTarget.open)}>
-              <summary>查看分流情景试算</summary>
-              {showDiversionScenario ? <MergeScenario options={predictionOptions} timeLimit={timeLimit} /> : null}
-            </details>
           </div>
         </aside>
 

@@ -309,3 +309,18 @@ select option { color: #dcebf5; background: #0d1c2c; }
 .intervention-assessment dt { color: #e4f0f8; font-weight: 600; }
 .intervention-assessment dd { margin: 2px 0; }
 .intervention-assessment__button { background: #102637; color: #e4f0f8; border: 1px solid #385469; border-radius: 4px; padding: 5px 8px; cursor: pointer; }
+
+.intervention-assessment__summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 10px 0; }
+.intervention-assessment__summary article { display: grid; gap: 4px; padding: 8px; background: rgba(16,38,55,.8); border: 1px solid rgba(130,200,255,.12); border-radius: 6px; }
+.intervention-assessment__summary span, .intervention-assessment__summary small { color: #9bb4c9; font-size: 10px; line-height: 1.35; }
+.intervention-assessment__summary strong { color: #edf7ff; font-size: 14px; }
+.intervention-assessment__select { display: grid; gap: 5px; margin: 8px 0; color: #aac3d7; font-size: 12px; }
+.intervention-assessment__select select { width: 100%; min-width: 0; padding: 6px; color: #e4f0f8; background: #102637; border: 1px solid #385469; border-radius: 4px; }
+.intervention-assessment__chart { margin-top: 10px; }
+.intervention-assessment__chart h3 { margin: 0; color: #d8e7f2; font-size: 12px; font-weight: 500; }
+.intervention-assessment__legend { display: flex; flex-wrap: wrap; gap: 10px; color: #aac3d7; font-size: 10px; }
+.intervention-assessment__legend span { display: inline-flex; align-items: center; gap: 4px; }
+.intervention-assessment__legend i { width: 8px; height: 8px; border-radius: 50%; }
+.intervention-assessment__notice { padding: 7px; background: rgba(16,38,55,.56); border-radius: 4px; }
+.intervention-assessment__period { color: #8da6bb; font-size: 10px; }
+.intervention-assessment__badge { display: inline-block; padding: 4px 7px; border: 1px solid rgba(54,201,210,.3); border-radius: 999px; color: #8ce4df !important; font-size: 10px !important; }

@@ -1,46 +1,210 @@
-from datetime import datetime
+from datetime import datetime, timedelta
+from functools import lru_cache
+from pathlib import Path
 
+import pandas as pd
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.service import require_dataset_version
+from ml.dataset import DEFAULT_SPLIT
 
 
 SOURCE_SITE = "星峰路—康田路交叉口"
-SOURCE_DIRECTION = "西向东"
+SOURCE_DIRECTION = "W2E"
+SOURCE_STREAMS = ("S23", "S24")
+STREAM_FILE = (
+    Path(__file__).resolve().parents[1]
+    / "data2.0/data_delivery_20260811/processed/04_traffic_raw_long.csv"
+)
+DOWNSTREAM_STREAMS = {
+    "stream:S01": ("合流区主线车道 2–3", "S01"),
+    "stream:S02": ("合流区主线车道 1", "S02"),
+    "stream:S03": ("合流区北向南匝道", "S03"),
+}
 
 
-def assess_signal_adjustment(db: Session, version: str, start: datetime, end: datetime) -> dict:
+def _source_series(db: Session, version: str, start: datetime | None = None,
+                   end: datetime | None = None) -> pd.DataFrame:
+    sql = (
+        "SELECT timestamp, stream_id, vehicle_count FROM traffic_stream_observation "
+        "WHERE dataset_version=:version AND stream_id IN ('S23','S24') "
+        "AND data_valid_flag=1 AND vehicle_count IS NOT NULL"
+    )
+    params = {"version": version}
+    if start is not None:
+        sql += " AND timestamp>=:start AND timestamp<:end"
+        params.update(start=start.isoformat(sep=" "), end=end.isoformat(sep=" "))
+    rows = db.execute(text(sql), params).mappings().all()
+    if not rows:
+        return pd.DataFrame(columns=["timestamp", "left", "through_right"])
+    frame = pd.DataFrame(rows)
+    frame["timestamp"] = pd.to_datetime(frame["timestamp"])
+    frame = frame.pivot(index="timestamp", columns="stream_id", values="vehicle_count")
+    frame = frame.rename(columns={"S23": "left", "S24": "through_right"})
+    return frame.reindex(columns=["left", "through_right"]).sort_index()
+
+
+def _target_options(db: Session, version: str) -> list[dict]:
+    rows = db.execute(text(
+        "SELECT DISTINCT site_name, direction FROM traffic_approach_observation "
+        "WHERE dataset_version=:version AND site_name != :source "
+        "AND data_valid_flag=1 ORDER BY site_name,direction"
+    ), {"version": version, "source": SOURCE_SITE}).all()
+    names = {"E2W": "东向西", "W2E": "西向东", "N2S": "北向南", "S2N": "南向北"}
+    options = [
+        {"value": f"approach:{site}|{direction}", "label": f"{site} · {names.get(direction, direction)}", "kind": "交叉口方向"}
+        for site, direction in rows
+    ]
+    options.extend(
+        {"value": key, "label": label, "kind": "合流区实测点"}
+        for key, (label, _) in DOWNSTREAM_STREAMS.items()
+    )
+    return options
+
+
+@lru_cache(maxsize=1)
+def _downstream_observations(path: Path, modified: int) -> pd.DataFrame:
+    frame = pd.read_csv(
+        path, usecols=["timestamp", "stream_id", "data_role", "vehicle_count"],
+        parse_dates=["timestamp"],
+    )
+    frame = frame[
+        frame["stream_id"].isin(["S01", "S02", "S03"])
+        & frame["data_role"].eq("downstream_reference")
+    ]
+    return frame.dropna(subset=["vehicle_count"]).set_index(["stream_id", "timestamp"]).sort_index()
+
+
+def _target_series(db: Session, version: str, target: str,
+                   start: datetime | None = None, end: datetime | None = None) -> pd.Series:
+    if target in DOWNSTREAM_STREAMS:
+        _, stream_id = DOWNSTREAM_STREAMS[target]
+        path = STREAM_FILE
+        if not path.is_file():
+            raise ValueError("缺少合流区下游原始观测文件。")
+        observations = _downstream_observations(path, path.stat().st_mtime_ns)
+        try:
+            values = observations.loc[stream_id, "vehicle_count"]
+        except KeyError:
+            return pd.Series(dtype=float)
+        if start is not None:
+            values = values.loc[start:end - timedelta(microseconds=1)]
+        return values.astype(float)
+    elif target.startswith("approach:"):
+        selection = target.removeprefix("approach:")
+        site, separator, direction = selection.rpartition("|")
+        codes = {"东向西": "E2W", "西向东": "W2E", "北向南": "N2S", "南向北": "S2N"}
+        direction = codes.get(direction, direction)
+        allowed = {(item["value"]) for item in _target_options(db, version)}
+        if not separator or target not in allowed:
+            raise ValueError("请选择一个有新版实测数据的路口方向。")
+        sql = (
+            "SELECT timestamp, flow_5min AS vehicle_count FROM traffic_approach_observation "
+            "WHERE dataset_version=:version AND site_name=:site AND direction=:direction "
+            "AND data_valid_flag=1 AND flow_5min IS NOT NULL"
+        )
+        params = {"version": version, "site": site, "direction": direction}
+    else:
+        raise ValueError("请选择一个有新版实测数据的路口方向。")
+    if start is not None:
+        sql += " AND timestamp>=:start AND timestamp<:end"
+        params.update(start=start.isoformat(sep=" "), end=end.isoformat(sep=" "))
+    rows = db.execute(text(sql), params).all()
+    return pd.Series(
+        {pd.Timestamp(timestamp): count for timestamp, count in rows},
+        dtype=float,
+    ).sort_index()
+
+
+def _historical_link(source: pd.Series, target: pd.Series) -> dict:
+    joined = pd.concat([source.rename("source"), target.rename("target")], axis=1).dropna()
+    joined = joined.loc[:DEFAULT_SPLIT.test_end]
+    if len(joined) < 500:
+        return {"status": "insufficient", "sample_count": len(joined), "best_lag_minutes": None, "correlation": None}
+
+    profile = pd.DataFrame({
+        "weekend": joined.index.dayofweek >= 5,
+        "hour": joined.index.hour,
+        "minute": joined.index.minute,
+        "source": joined["source"],
+        "target": joined["target"],
+    })
+    train = profile.loc[profile.index <= DEFAULT_SPLIT.train_end]
+    baseline = train.groupby(["weekend", "hour", "minute"])[["source", "target"]].median()
+    keys = pd.MultiIndex.from_arrays([
+        profile["weekend"], profile["hour"], profile["minute"],
+    ], names=["weekend", "hour", "minute"])
+    expected = baseline.reindex(keys).set_axis(profile.index)
+    residual = profile[["source", "target"]] - expected
+    candidates = []
+    for lag in range(0, 31, 5):
+        shifted_target = residual["target"].copy()
+        shifted_target.index = shifted_target.index - pd.Timedelta(minutes=lag)
+        aligned = pd.concat([residual["source"], shifted_target], axis=1).dropna()
+        correlation = aligned["source"].corr(aligned["target"])
+        if pd.notna(correlation):
+            candidates.append((abs(float(correlation)), lag, float(correlation), len(aligned)))
+    if not candidates:
+        return {"status": "insufficient", "sample_count": len(joined), "best_lag_minutes": None, "correlation": None}
+    _, lag, correlation, count = max(candidates)
+    return {
+        "status": "observed_association",
+        "sample_count": count,
+        "best_lag_minutes": lag,
+        "correlation": round(correlation, 3),
+        "period": f"{joined.index.min():%Y-%m-%d} 至 {joined.index.max():%Y-%m-%d}",
+    }
+
+
+def assess_signal_adjustment(db: Session, version: str, start: datetime, end: datetime,
+                             target: str = "stream:S01") -> dict:
     if start.tzinfo is not None or end.tzinfo is not None or end <= start:
         raise ValueError("请选择有效的本地观测时段。")
     require_dataset_version(version)
-    rows = db.execute(text(
-        "SELECT stream_id, COUNT(vehicle_count) AS slots, SUM(vehicle_count) AS vehicles "
-        "FROM traffic_stream_observation WHERE dataset_version = :version "
-        "AND stream_id IN ('S23', 'S24') AND data_valid_flag = 1 "
-        "AND timestamp >= :start AND timestamp < :end GROUP BY stream_id"
-    ), {"version": version, "start": start.isoformat(sep=" "), "end": end.isoformat(sep=" ")}).mappings()
-    observed = {row["stream_id"]: dict(row) for row in rows}
-    streams = []
-    for stream_id, name in (("S23", "左转单车道"), ("S24", "直行、右转合计")):
-        row = observed.get(stream_id, {})
-        streams.append({
-            "stream_id": stream_id, "name": name,
-            "slots": row.get("slots", 0), "vehicles": row.get("vehicles"),
+    options = _target_options(db, version)
+    if target not in {item["value"] for item in options}:
+        raise ValueError("请选择一个有新版实测数据的路口方向。")
+
+    source_window = _source_series(db, version, start, end)
+    target_window = _target_series(db, version, target, start, end)
+    timeline = pd.date_range(start, end - timedelta(minutes=5), freq="5min")
+    source_window = source_window.reindex(timeline)
+    target_window = target_window.reindex(timeline)
+    points = []
+    for timestamp in timeline:
+        source = source_window.loc[timestamp]
+        target_value = target_window.get(timestamp)
+        points.append({
+            "timestamp": timestamp.isoformat(),
+            "left": None if pd.isna(source["left"]) else int(source["left"]),
+            "through_right": None if pd.isna(source["through_right"]) else int(source["through_right"]),
+            "target": None if target_value is None or pd.isna(target_value) else int(target_value),
         })
 
+    all_source = _source_series(db, version)
+    source_history = all_source["left"].add(all_source["through_right"])
+    target_history = _target_series(db, version, target)
+    historical_link = _historical_link(source_history, target_history)
+    source_counts = source_window.sum(min_count=1)
+    stream_names = {"left": "左转单车道", "through_right": "直行、右转合计"}
+    source_summary = [
+        {
+            "key": key, "name": stream_names[key],
+            "vehicles": None if pd.isna(source_counts[key]) else int(source_counts[key]),
+            "valid_slots": int(source_window[key].count()),
+        }
+        for key in ("left", "through_right")
+    ]
+    selected = next(item for item in options if item["value"] == target)
     return {
-        "decision": "defer",
-        "action": "调整西向东信号放行",
+        "decision": "observation_only",
         "source_site": SOURCE_SITE,
-        "source_direction": SOURCE_DIRECTION,
-        "streams": streams,
-        "evidence": [
-            {"target": "康田路西向东", "known": "有左转单车道与直行、右转合计的实测车流。",
-             "needed": "实际信号周期、对应相位、当前绿灯时长及调整时要压缩的相位。"},
-            {"target": "星峰路交叉口", "known": "交付网图把康田路与星峰路接在同一主线上。",
-             "needed": "核实西向东各转向接入星峰路的具体方向，以及路段长度和行程时间。"},
-            {"target": "恒福路与合流区", "known": "有恒福路各方向、下穿主线车道组和北向南匝道的独立计数。",
-             "needed": "核实从星峰路接入的方向、合流区检测点位置和可容纳的排队长度。"},
-        ],
+        "source_direction": "西向东",
+        "source_summary": source_summary,
+        "target": selected,
+        "options": options,
+        "timeline": points,
+        "historical_link": historical_link,
+        "notice": "显示的是历史实测及时间关联，不是信号干预后的因果预测。",
     }
