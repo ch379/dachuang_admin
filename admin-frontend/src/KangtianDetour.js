@@ -18,7 +18,7 @@ const decisionReasons = [
   ["no_vehicles", "试算可绕行车辆为零"],
 ];
 
-export default function KangtianDetour({ start, end, routes }) {
+export default function KangtianDetour({ start, end }) {
   const [vehicles, setVehicles] = useState("3");
   const [arrival, setArrival] = useState("0");
   const [result, setResult] = useState(null);
@@ -47,17 +47,7 @@ export default function KangtianDetour({ start, end, routes }) {
   const hasTrial = decision?.eligible_intervals > 0;
 
   return (
-    <div className="detour">
-      <p>同一起终点 · 康田路西侧至星峰路东侧</p>
-      <ul className="detour-routes" aria-label="地图路线图例">
-        {routes.map((route) => (
-          <li key={route.id}>
-            <i style={{ backgroundColor: route.color }} />
-            <span>{route.label}</span>
-            <strong>{route.meters} 米</strong>
-          </li>
-        ))}
-      </ul>
+    <>
       <div className="detour-inputs">
         <label>每 5 分钟拟改道车辆
           <input type="number" min="0" step="1" value={vehicles}
@@ -127,6 +117,6 @@ export default function KangtianDetour({ start, end, routes }) {
         </>
       )}
       <p className="detour-note">沿用地图时段。按图示路线估算车辆增减，检测线对应关系仍待现场核实。</p>
-    </div>
+    </>
   );
 }
