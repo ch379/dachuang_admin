@@ -1187,7 +1187,7 @@ function App() {
                       )}
                       {detourOption.simulation ? (
                         appliedRange.start && appliedRange.end
-                          ? <KangtianDetour key={detourOption.simulation} route={detourOption.simulation}
+                          ? <KangtianDetour key={`${detourOption.simulation}|${appliedRange.start}|${appliedRange.end}`} route={detourOption.simulation}
                               start={appliedRange.start} end={appliedRange.end} />
                           : <p role="status">请选择地图时段开始试算。</p>
                       ) : (

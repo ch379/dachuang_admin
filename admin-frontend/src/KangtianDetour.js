@@ -32,21 +32,27 @@ export default function KangtianDetour({ start, end, route }) {
   const [arrival, setArrival] = useState("0");
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     setResult(null);
     setError("");
-    if (vehicles === "") return;
+    if (vehicles === "") {
+      setLoading(false);
+      return;
+    }
     const controller = new AbortController();
+    setLoading(true);
     fetchKangtianDetour({ start, end, route, vehicles, arrival_minutes: arrival }, controller.signal)
-      .then((data) => {
-        if (!controller.signal.aborted) setResult(data);
-      })
+      .then((data) => { if (!controller.signal.aborted) setResult(data); })
       .catch((requestError) => {
         if (!controller.signal.aborted) {
           const detail = requestError.response?.data?.detail;
           setError(typeof detail === "string" ? detail : "试算加载失败，请检查输入或后端服务。");
         }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
   }, [start, end, route, vehicles, arrival]);
@@ -70,7 +76,7 @@ export default function KangtianDetour({ start, end, route }) {
         </label>
       </div>
       {error && <p role="alert">{error}</p>}
-      {!result && !error && vehicles !== "" && <p role="status">正在读取地图时段的实测车流…</p>}
+      {loading && <p role="status">正在读取所选时段的实测车流并刷新试算…</p>}
       {result && (
         <>
           {decision && (
