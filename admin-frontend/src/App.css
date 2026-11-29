@@ -332,8 +332,11 @@ select option { color: #dcebf5; background: #0d1c2c; }
 .detour-routes strong { font-variant-numeric: tabular-nums; }
 .detour-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .detour-inputs label { display: grid; align-content: start; gap: 4px; }
-.detour-result { margin: 10px 0 4px; }
-.detour-result strong { color: #f3f8fc; font-size: 16px; }
+.detour-decision { margin: 10px 0 4px; padding: 9px; border: 1px solid #385469; border-radius: 5px; background: #102637; }
+.detour-decision > strong { color: #e6f4fb; font-size: 15px; }
+.detour-decision[data-trial="true"] > strong { color: #7ce4d8; }
+.detour-decision p { margin: 4px 0; }
+.detour-decision details { margin-top: 7px; }
 .detour th[scope="row"] { font-weight: 500; }
 .detour td { font-variant-numeric: tabular-nums; }
 .detour-dot { display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; }

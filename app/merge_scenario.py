@@ -19,6 +19,9 @@ STREAM_FILE = (
     / "data2.0/data_delivery_20260811/processed/04_traffic_raw_long.csv"
 )
 STEP = timedelta(minutes=5)
+DETOUR_RECEIVERS = {"xingfeng_south": "S13", "hengfu_west": "S08"}
+PRESSURE_INTERVALS = 3
+MIN_REFERENCE_SAMPLES = 36
 
 
 @lru_cache(maxsize=1)
@@ -92,6 +95,41 @@ def simulate_merge(db: Session, version: str, start: datetime, receiver: tuple[s
                               diversion_percent / 100, ramp_share_percent / 100, history.quantile(0.8))
 
 
+def _detour_observations(db: Session, version: str, start: datetime, end: datetime) -> pd.DataFrame:
+    params = {"version": version, "start": start.isoformat(sep=" "), "end": end.isoformat(sep=" ")}
+    approach = db.execute(text(
+        "SELECT timestamp, flow_5min, avg_speed_site_kmh FROM traffic_approach_observation "
+        "WHERE dataset_version=:version AND site_name='星峰路交叉口' AND direction='W2E' "
+        "AND timestamp>=:start AND timestamp<=:end AND data_valid_flag=1"
+    ), params).all()
+    western = pd.DataFrame(approach, columns=["timestamp", "xingfeng_west", "speed"])
+    western["timestamp"] = pd.to_datetime(western["timestamp"])
+    western = western.set_index("timestamp")
+    stream_rows = db.execute(text(
+        "SELECT timestamp, stream_id, vehicle_count FROM traffic_stream_observation "
+        "WHERE dataset_version=:version AND stream_id IN ('S08','S13','S24') "
+        "AND timestamp>=:start AND timestamp<=:end AND data_valid_flag=1 "
+        "AND vehicle_count IS NOT NULL"
+    ), params).all()
+    streams = pd.DataFrame(stream_rows, columns=["timestamp", "stream", "count"])
+    streams["timestamp"] = pd.to_datetime(streams["timestamp"])
+    streams = streams.pivot(index="timestamp", columns="stream", values="count")
+    streams = streams.reindex(columns=[*DETOUR_RECEIVERS.values(), "S24"])
+    return western.join(streams.rename(columns={stream: key for key, stream in DETOUR_RECEIVERS.items()}), how="outer")
+
+
+def _reference_thresholds(history: pd.DataFrame, window: pd.DatetimeIndex) -> pd.DataFrame:
+    history = history.copy()
+    history["speed"] = history["speed"].where(history["speed"] > 0)
+    thresholds = {}
+    buckets = [history.index.dayofweek >= 5, history.index.hour]
+    for key, percentile in (("xingfeng_west", .8), ("speed", .25), *((key, .8) for key in DETOUR_RECEIVERS)):
+        groups = history[key].groupby(buckets)
+        thresholds[key] = groups.quantile(percentile).where(groups.count() >= MIN_REFERENCE_SAMPLES)
+    lookup = pd.MultiIndex.from_arrays([window.dayofweek >= 5, window.hour])
+    return pd.DataFrame(thresholds).reindex(lookup).set_axis(window)
+
+
 def simulate_kangtian_detour(db: Session, version: str, start: datetime, end: datetime,
                             vehicles: int, arrival_minutes: int) -> dict:
     if start.tzinfo is not None or end.tzinfo is not None or end <= start:
@@ -99,38 +137,47 @@ def simulate_kangtian_detour(db: Session, version: str, start: datetime, end: da
 
     first = pd.Timestamp(start).ceil("5min")
     stop = pd.Timestamp(end).floor("5min")
-    departures = pd.date_range(first, stop, freq=STEP, inclusive="left") if first < stop else pd.DatetimeIndex([])
+    departures = pd.date_range(first, stop, freq=STEP, inclusive="left")
     if departures.empty:
         raise ValueError("所选时段至少需要包含一个完整的 5 分钟区间。")
 
     arrivals = departures + timedelta(minutes=arrival_minutes)
     window = departures.union(arrivals)
-    western = _direction_flow(
-        db, version, ("星峰路交叉口", "西向东"), window[0], window[-1],
-    ).reindex(window)
-    rows = db.execute(text(
-        "SELECT timestamp, stream_id, vehicle_count FROM traffic_stream_observation "
-        "WHERE dataset_version=:version AND stream_id IN ('S08','S13','S24') "
-        "AND timestamp>=:start AND timestamp<=:end AND data_valid_flag=1 "
-        "AND vehicle_count IS NOT NULL"
-    ), {"version": version, "start": window[0].isoformat(sep=" "),
-        "end": window[-1].isoformat(sep=" ")}).all()
-    streams = pd.DataFrame(rows, columns=["timestamp", "stream", "count"])
-    streams["timestamp"] = pd.to_datetime(streams["timestamp"])
-    streams = streams.pivot(index="timestamp", columns="stream", values="count")
-    streams = streams.reindex(index=window, columns=["S08", "S13", "S24"])
-    baseline = pd.DataFrame({
-        "xingfeng_west": western,
-        "xingfeng_south": streams["S13"],
-        "hengfu_west": streams["S08"],
-    })
-    if baseline.isna().any().any() or streams.loc[departures, "S24"].isna().any():
+    pressure_window = pd.date_range(first - (PRESSURE_INTERVALS - 1) * STEP, departures[-1], freq=STEP)
+    observed = _detour_observations(db, version, pressure_window[0], window[-1])
+    baseline = observed.reindex(window)[["xingfeng_west", *DETOUR_RECEIVERS]]
+    if baseline.isna().any().any() or observed.reindex(departures)["S24"].isna().any():
         raise ValueError("所选时段或顺延时段缺少完整观测，请缩短时段或调整到达时间。")
 
-    # Observed counts cap the scenario. They do not identify vehicles sharing the destination.
-    moved = pd.concat(
-        [streams.loc[departures, "S24"], western.loc[departures]], axis=1,
-    ).min(axis=1).clip(lower=0, upper=vehicles).astype(int)
+    cutoff = min(DEFAULT_SPLIT.train_end, first.normalize() - STEP)
+    history = _detour_observations(db, version, datetime(1970, 1, 1), cutoff)
+    thresholds = _reference_thresholds(history, pressure_window.union(window))
+    upstream = observed.reindex(pressure_window)
+    source_limits = thresholds.reindex(pressure_window)
+    evidence = upstream["xingfeng_west"].notna() & upstream["speed"].gt(0)
+    evidence &= source_limits[["xingfeng_west", "speed"]].notna().all(axis=1)
+    high_flow = upstream["xingfeng_west"].gt(source_limits["xingfeng_west"])
+    slow = upstream["speed"].le(source_limits["speed"])
+    persistent = (high_flow & slow & evidence).rolling(PRESSURE_INTERVALS).sum().eq(PRESSURE_INTERVALS).loc[departures]
+    source_ready = evidence.rolling(PRESSURE_INTERVALS).sum().eq(PRESSURE_INTERVALS).loc[departures]
+    receiver_limits = thresholds.loc[arrivals, list(DETOUR_RECEIVERS)]
+    receiver_ready = receiver_limits.notna().all(axis=1).set_axis(departures)
+    receiver_base = baseline.loc[arrivals, list(DETOUR_RECEIVERS)]
+    available = observed.loc[departures, ["S24", "xingfeng_west"]].min(axis=1).clip(lower=0)
+    proposed = available.clip(upper=vehicles).astype(int)
+    receiver_after = receiver_base.add(proposed.set_axis(arrivals), axis=0)
+    receiver_fits = receiver_after.le(receiver_limits).set_axis(departures)
+    receiver_has_room = receiver_fits.all(axis=1)
+    eligible = persistent & receiver_ready & receiver_has_room
+    moved = proposed.where(eligible, 0)
+
+    reasons = pd.Series("normal", index=departures)
+    reasons.loc[high_flow.loc[departures] & ~persistent] = "short_or_fast"
+    reasons.loc[~source_ready] = "missing_evidence"
+    reasons.loc[persistent & ~receiver_ready] = "missing_evidence"
+    reasons.loc[persistent & receiver_ready & ~receiver_has_room & proposed.gt(0)] = "receiver_pressure"
+    reasons.loc[persistent & receiver_ready & proposed.eq(0)] = "no_vehicles"
+    reasons.loc[moved.gt(0)] = "trial"
     after = baseline.copy()
     after.loc[departures, "xingfeng_west"] -= moved
     for key in ("xingfeng_south", "hengfu_west"):
@@ -140,6 +187,16 @@ def simulate_kangtian_detour(db: Session, version: str, start: datetime, end: da
         "requested": int(len(departures) * vehicles),
         "start": window[0].isoformat(),
         "end": (window[-1] + STEP).isoformat(),
+        "decision": {
+            "eligible_intervals": int(moved.gt(0).sum()),
+            "total_intervals": len(departures),
+            "reasons": reasons.value_counts().to_dict(),
+            "blocked_receivers": [
+                key for key in DETOUR_RECEIVERS
+                if (~receiver_fits[key] & reasons.eq("receiver_pressure")).any()
+            ],
+            "trial_times": [timestamp.isoformat() for timestamp in moved.index[moved.gt(0)]],
+        },
         "summary": {
             key: {"before": int(baseline[key].sum()), "after": int(after[key].sum())}
             for key in baseline
