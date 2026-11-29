@@ -257,12 +257,13 @@ def intervention_assessment(
 @app.get("/api/kangtian-detour")
 def kangtian_detour(
     start: datetime, end: datetime, vehicles: int = Query(default=3, ge=0),
-    arrival_minutes: int = Query(default=0), db: Session = Depends(get_db),
+    arrival_minutes: int = Query(default=0), route: str = Query(default="kangtian-eastbound"),
+    db: Session = Depends(get_db),
 ) -> dict:
     if arrival_minutes not in (0, 5):
         raise HTTPException(status_code=400, detail="请选择在同一或下一个 5 分钟区间到达。")
     try:
-        return simulate_kangtian_detour(db, VERSION, start, end, vehicles, arrival_minutes)
+        return simulate_kangtian_detour(db, VERSION, start, end, vehicles, arrival_minutes, route)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

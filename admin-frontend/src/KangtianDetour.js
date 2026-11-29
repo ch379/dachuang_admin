@@ -2,11 +2,18 @@ import { useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { fetchKangtianDetour } from "./api/client";
 
-const counters = [
-  { key: "xingfeng_west", name: "星峰路 · 西侧来车", color: "#64caff" },
-  { key: "xingfeng_south", name: "星峰路 · 南侧直行、右转", color: "#b7a2ff" },
-  { key: "hengfu_west", name: "恒福路 · 西侧左转", color: "#ffbc63" },
-];
+const countersByRoute = {
+  "kangtian-eastbound": [
+    { key: "xingfeng_west", name: "星峰路 · 西侧来车", color: "#64caff" },
+    { key: "xingfeng_south", name: "星峰路 · 南侧直行、右转", color: "#b7a2ff" },
+    { key: "hengfu_west", name: "恒福路 · 西侧左转", color: "#ffbc63" },
+  ],
+  "xingfeng-westbound": [
+    { key: "kangtian_east", name: "康田路 · 东侧来车", color: "#64caff" },
+    { key: "kangtian_south", name: "康田路 · 南侧来车", color: "#b7a2ff" },
+    { key: "hengfu_north", name: "恒福路 · 北侧来车", color: "#ffbc63" },
+  ],
+};
 
 const format = new Intl.NumberFormat("zh-CN");
 const timeLabel = (value) => value?.replace("T", " ").slice(5, 16);
@@ -18,7 +25,9 @@ const decisionReasons = [
   ["no_vehicles", "试算可绕行车辆为零"],
 ];
 
-export default function KangtianDetour({ start, end }) {
+export default function KangtianDetour({ start, end, route }) {
+  const counters = countersByRoute[route];
+  const conditional = route === "xingfeng-westbound";
   const [vehicles, setVehicles] = useState("3");
   const [arrival, setArrival] = useState("0");
   const [result, setResult] = useState(null);
@@ -29,7 +38,7 @@ export default function KangtianDetour({ start, end }) {
     setError("");
     if (vehicles === "") return;
     const controller = new AbortController();
-    fetchKangtianDetour({ start, end, vehicles, arrival_minutes: arrival }, controller.signal)
+    fetchKangtianDetour({ start, end, route, vehicles, arrival_minutes: arrival }, controller.signal)
       .then((data) => {
         if (!controller.signal.aborted) setResult(data);
       })
@@ -40,7 +49,7 @@ export default function KangtianDetour({ start, end }) {
         }
       });
     return () => controller.abort();
-  }, [start, end, vehicles, arrival]);
+  }, [start, end, route, vehicles, arrival]);
 
   const decision = result?.decision;
   const recipients = counters.filter(({ key }) => decision?.blocked_receivers.includes(key));
@@ -66,7 +75,9 @@ export default function KangtianDetour({ start, end }) {
         <>
           {decision && (
             <div className="detour-decision" data-trial={hasTrial} aria-live="polite">
-              <strong>{hasTrial ? "部分时段可试行绕行" : "保持原路线"}</strong>
+              <strong>{conditional
+                ? (hasTrial ? "部分时段通过已观测方向筛查" : "条件试算未筛出绕行时段")
+                : (hasTrial ? "部分时段可试行绕行" : "保持原路线")}</strong>
               {hasTrial && (
                 <p>{decision.eligible_intervals} 个 5 分钟区间符合条件，试算绕行 {format.format(result.moved)} 辆。</p>
               )}
@@ -76,7 +87,7 @@ export default function KangtianDetour({ start, end }) {
               {recipients.length > 0 && <p>接收压力涉及{recipients.map(({ name }) => name).join("、")}。</p>}
               <details>
                 <summary>查看判定依据</summary>
-                <p>星峰路西侧连续 15 分钟比同类时段通常更忙、车速落在历史较慢的四分之一，才评估绕行。</p>
+                <p>{counters[0].name}连续 15 分钟比同类时段通常更忙、车速落在历史较慢的四分之一，才评估绕行。</p>
                 <p>两处接收方向加上拟改道车辆后，车流都需在各自历史的八成分位线以内。参考按工作日或周末与小时匹配。</p>
                 {hasTrial && <p>符合条件的区间起点为 {decision.trial_times.map(timeLabel).join("、")}。</p>}
               </details>
@@ -116,7 +127,9 @@ export default function KangtianDetour({ start, end }) {
           </div>}
         </>
       )}
-      <p className="detour-note">沿用地图时段。按图示路线估算车辆增减，检测线对应关系仍待现场核实。</p>
+      <p className="detour-note">{conditional
+        ? "试算假定绕行车辆经过恒福路北侧和康田路南侧计数线。星峰路左转压力缺少数据，当前仅供方案核对。"
+        : "沿用地图时段。按图示路线估算车辆增减，检测线对应关系仍待现场核实。"}</p>
     </>
   );
 }

@@ -225,11 +225,12 @@ function PopupChartTooltip({ active, payload, label }) {
 const KANGTIAN_SITE = "星峰路—康田路交叉口";
 const DIVERSION_OPTIONS = {
   [`${KANGTIAN_SITE}|西向东`]: {
+    id: "kangtian-eastbound",
     trip: "康田路西侧至星峰路东侧",
     paths: kangtianRoutes,
-    canSimulate: true,
   },
   "星峰路交叉口|东向西": {
+    id: "xingfeng-westbound",
     trip: "星峰路东侧至康田路西侧",
     paths: xingfengRoutes,
     pending: [
@@ -271,9 +272,11 @@ function App() {
   const [selectedInterventionTargetId, setSelectedInterventionTargetId] = useState("");
   const [showInterventionAssessment, setShowInterventionAssessment] = useState(false);
   const [showDetour, setShowDetour] = useState(false);
-  const [detourSite, setDetourSite] = useState(KANGTIAN_SITE);
-  const [detourDirection, setDetourDirection] = useState("西向东");
-  const detourDirections = predictionOptions.find((item) => item.site_name === detourSite)?.directions || [];
+  const [detourSite, setDetourSite] = useState("");
+  const [detourDirection, setDetourDirection] = useState("");
+  const detourPairs = Object.keys(DIVERSION_OPTIONS).map((key) => key.split("|"));
+  const detourSites = [...new Set(detourPairs.filter(([, direction]) => !detourDirection || direction === detourDirection).map(([site]) => site))];
+  const detourDirections = [...new Set(detourPairs.filter(([site]) => !detourSite || site === detourSite).map(([, direction]) => direction))];
   const detourOption = DIVERSION_OPTIONS[`${detourSite}|${detourDirection}`];
   const detourPaths = detourOption?.paths;
   const [loadedPredictionContext, setLoadedPredictionContext] = useState({
@@ -1110,7 +1113,7 @@ function App() {
                 <h2 id="diversion-title">改道情景</h2>
               </div>
               <button type="button" className="intervention-assessment__button"
-                aria-expanded={showDetour} disabled={!predictionOptions.length}
+                aria-expanded={showDetour}
                 onClick={() => setShowDetour((value) => !value)}>
                 {showDetour ? "收起改道情景" : "查看改道方案"}
               </button>
@@ -1118,24 +1121,28 @@ function App() {
                 <div className="detour">
                   <div className="detour-selection">
                     <label>改道路口
-                      <select value={detourSite} onChange={(event) => {
-                        const site = predictionOptions.find((item) => item.site_name === event.target.value);
-                        setDetourSite(site.site_name);
-                        setDetourDirection(site.directions[0]);
-                      }}>
-                        {predictionOptions.map((item) => (
-                          <option key={item.site_name} value={item.site_name}>{item.site_name}</option>
+                      <select value={detourSite} onChange={(event) => setDetourSite(event.target.value)}>
+                        <option value="">请选择路口</option>
+                        {detourSites.map((site) => (
+                          <option key={site} value={site}>{site}</option>
                         ))}
                       </select>
                     </label>
                     <label>改道方向
                       <select value={detourDirection} onChange={(event) => setDetourDirection(event.target.value)}>
+                        <option value="">请选择方向</option>
                         {detourDirections.map((direction) => (
                           <option key={direction} value={direction}>{direction}</option>
                         ))}
                       </select>
                     </label>
                   </div>
+                  {(detourSite || detourDirection) && (
+                    <button type="button" className="intervention-assessment__button detour-clear"
+                      onClick={() => { setDetourSite(""); setDetourDirection(""); }}>
+                      清除筛选
+                    </button>
+                  )}
                   {detourOption ? (
                     <>
                       <p>同一起终点 · {detourOption.trip}</p>
@@ -1148,19 +1155,18 @@ function App() {
                           </li>
                         ))}
                       </ul>
-                      {detourOption.canSimulate && (
-                        appliedRange.start && appliedRange.end
-                          ? <KangtianDetour start={appliedRange.start} end={appliedRange.end} />
-                          : <p role="status">请选择地图时段开始试算。</p>
-                      )}
                       {detourOption.pending && (
                         <div className="detour-decision">
-                          <strong>候选路线 · 检测点待核实</strong>
+                          <strong>条件试算 · 检测点待核实</strong>
                           <ul>{detourOption.pending.map((item) => <li key={item}>{item}</li>)}</ul>
                         </div>
                       )}
+                      {appliedRange.start && appliedRange.end
+                        ? <KangtianDetour key={detourOption.id} route={detourOption.id}
+                            start={appliedRange.start} end={appliedRange.end} />
+                        : <p role="status">请选择地图时段开始试算。</p>}
                     </>
-                  ) : <p role="status">该方向的改道路线待核验。</p>}
+                  ) : <p role="status">选择路口和方向查看改道路线。</p>}
                 </div>
               )}
             </section>

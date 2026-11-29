@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
 from app.service import list_versioned_prediction_options
@@ -19,7 +19,16 @@ STREAM_FILE = (
     / "data2.0/data_delivery_20260811/processed/04_traffic_raw_long.csv"
 )
 STEP = timedelta(minutes=5)
-DETOUR_RECEIVERS = {"xingfeng_south": "S13", "hengfu_west": "S08"}
+DETOUR_SCENARIOS = {
+    "kangtian-eastbound": (
+        "星峰路交叉口", "W2E", "xingfeng_west", "S24",
+        {"xingfeng_south": "S13", "hengfu_west": "S08"},
+    ),
+    "xingfeng-westbound": (
+        "星峰路—康田路交叉口", "E2W", "kangtian_east", "S11",
+        {"hengfu_north": "S05", "kangtian_south": "S21"},
+    ),
+}
 PRESSURE_INTERVALS = 3
 MIN_REFERENCE_SAMPLES = 36
 
@@ -95,43 +104,53 @@ def simulate_merge(db: Session, version: str, start: datetime, receiver: tuple[s
                               diversion_percent / 100, ramp_share_percent / 100, history.quantile(0.8))
 
 
-def _detour_observations(db: Session, version: str, start: datetime, end: datetime) -> pd.DataFrame:
-    params = {"version": version, "start": start.isoformat(sep=" "), "end": end.isoformat(sep=" ")}
+def _detour_observations(db: Session, version: str, start: datetime, end: datetime, scenario) -> pd.DataFrame:
+    site, direction, source_key, source_stream, receivers = scenario
+    stream_ids = [source_stream, *receivers.values()]
+    params = {
+        "version": version, "start": start.isoformat(sep=" "), "end": end.isoformat(sep=" "),
+        "site": site, "direction": direction,
+    }
     approach = db.execute(text(
         "SELECT timestamp, flow_5min, avg_speed_site_kmh FROM traffic_approach_observation "
-        "WHERE dataset_version=:version AND site_name='星峰路交叉口' AND direction='W2E' "
+        "WHERE dataset_version=:version AND site_name=:site AND direction=:direction "
         "AND timestamp>=:start AND timestamp<=:end AND data_valid_flag=1"
     ), params).all()
-    western = pd.DataFrame(approach, columns=["timestamp", "xingfeng_west", "speed"])
-    western["timestamp"] = pd.to_datetime(western["timestamp"])
-    western = western.set_index("timestamp")
+    source = pd.DataFrame(approach, columns=["timestamp", source_key, "speed"])
+    source["timestamp"] = pd.to_datetime(source["timestamp"])
+    source = source.set_index("timestamp")
     stream_rows = db.execute(text(
         "SELECT timestamp, stream_id, vehicle_count FROM traffic_stream_observation "
-        "WHERE dataset_version=:version AND stream_id IN ('S08','S13','S24') "
+        "WHERE dataset_version=:version AND stream_id IN :stream_ids "
         "AND timestamp>=:start AND timestamp<=:end AND data_valid_flag=1 "
         "AND vehicle_count IS NOT NULL"
-    ), params).all()
+    ).bindparams(bindparam("stream_ids", expanding=True)), {**params, "stream_ids": stream_ids}).all()
     streams = pd.DataFrame(stream_rows, columns=["timestamp", "stream", "count"])
     streams["timestamp"] = pd.to_datetime(streams["timestamp"])
     streams = streams.pivot(index="timestamp", columns="stream", values="count")
-    streams = streams.reindex(columns=[*DETOUR_RECEIVERS.values(), "S24"])
-    return western.join(streams.rename(columns={stream: key for key, stream in DETOUR_RECEIVERS.items()}), how="outer")
+    streams = streams.reindex(columns=stream_ids)
+    return source.join(streams.rename(columns={stream: key for key, stream in receivers.items()}), how="outer")
 
 
-def _reference_thresholds(history: pd.DataFrame, window: pd.DatetimeIndex) -> pd.DataFrame:
+def _reference_thresholds(history: pd.DataFrame, window: pd.DatetimeIndex, flow_keys) -> pd.DataFrame:
     history = history.copy()
     history["speed"] = history["speed"].where(history["speed"] > 0)
     thresholds = {}
     buckets = [history.index.dayofweek >= 5, history.index.hour]
-    for key, percentile in (("xingfeng_west", .8), ("speed", .25), *((key, .8) for key in DETOUR_RECEIVERS)):
+    for key in [*flow_keys, "speed"]:
         groups = history[key].groupby(buckets)
-        thresholds[key] = groups.quantile(percentile).where(groups.count() >= MIN_REFERENCE_SAMPLES)
+        thresholds[key] = groups.quantile(.25 if key == "speed" else .8).where(groups.count() >= MIN_REFERENCE_SAMPLES)
     lookup = pd.MultiIndex.from_arrays([window.dayofweek >= 5, window.hour])
     return pd.DataFrame(thresholds).reindex(lookup).set_axis(window)
 
 
 def simulate_kangtian_detour(db: Session, version: str, start: datetime, end: datetime,
-                            vehicles: int, arrival_minutes: int) -> dict:
+                            vehicles: int, arrival_minutes: int, route: str = "kangtian-eastbound") -> dict:
+    if route not in DETOUR_SCENARIOS:
+        raise ValueError("请选择已有路线的改道方向。")
+    scenario = DETOUR_SCENARIOS[route]
+    _, _, source_key, source_stream, receivers = scenario
+    flow_keys = [source_key, *receivers]
     if start.tzinfo is not None or end.tzinfo is not None or end <= start:
         raise ValueError("请选择有效的地图时段。")
 
@@ -144,26 +163,26 @@ def simulate_kangtian_detour(db: Session, version: str, start: datetime, end: da
     arrivals = departures + timedelta(minutes=arrival_minutes)
     window = departures.union(arrivals)
     pressure_window = pd.date_range(first - (PRESSURE_INTERVALS - 1) * STEP, departures[-1], freq=STEP)
-    observed = _detour_observations(db, version, pressure_window[0], window[-1])
-    baseline = observed.reindex(window)[["xingfeng_west", *DETOUR_RECEIVERS]]
-    if baseline.isna().any().any() or observed.reindex(departures)["S24"].isna().any():
+    observed = _detour_observations(db, version, pressure_window[0], window[-1], scenario)
+    baseline = observed.reindex(window)[flow_keys]
+    if baseline.isna().any().any() or observed.reindex(departures)[source_stream].isna().any():
         raise ValueError("所选时段或顺延时段缺少完整观测，请缩短时段或调整到达时间。")
 
     cutoff = min(DEFAULT_SPLIT.train_end, first.normalize() - STEP)
-    history = _detour_observations(db, version, datetime(1970, 1, 1), cutoff)
-    thresholds = _reference_thresholds(history, pressure_window.union(window))
+    history = _detour_observations(db, version, datetime(1970, 1, 1), cutoff, scenario)
+    thresholds = _reference_thresholds(history, pressure_window.union(window), flow_keys)
     upstream = observed.reindex(pressure_window)
     source_limits = thresholds.reindex(pressure_window)
-    evidence = upstream["xingfeng_west"].notna() & upstream["speed"].gt(0)
-    evidence &= source_limits[["xingfeng_west", "speed"]].notna().all(axis=1)
-    high_flow = upstream["xingfeng_west"].gt(source_limits["xingfeng_west"])
+    evidence = upstream[source_key].notna() & upstream["speed"].gt(0)
+    evidence &= source_limits[[source_key, "speed"]].notna().all(axis=1)
+    high_flow = upstream[source_key].gt(source_limits[source_key])
     slow = upstream["speed"].le(source_limits["speed"])
     persistent = (high_flow & slow & evidence).rolling(PRESSURE_INTERVALS).sum().eq(PRESSURE_INTERVALS).loc[departures]
     source_ready = evidence.rolling(PRESSURE_INTERVALS).sum().eq(PRESSURE_INTERVALS).loc[departures]
-    receiver_limits = thresholds.loc[arrivals, list(DETOUR_RECEIVERS)]
+    receiver_limits = thresholds.loc[arrivals, list(receivers)]
     receiver_ready = receiver_limits.notna().all(axis=1).set_axis(departures)
-    receiver_base = baseline.loc[arrivals, list(DETOUR_RECEIVERS)]
-    available = observed.loc[departures, ["S24", "xingfeng_west"]].min(axis=1).clip(lower=0)
+    receiver_base = baseline.loc[arrivals, list(receivers)]
+    available = observed.loc[departures, [source_stream, source_key]].min(axis=1).clip(lower=0)
     proposed = available.clip(upper=vehicles).astype(int)
     receiver_after = receiver_base.add(proposed.set_axis(arrivals), axis=0)
     receiver_fits = receiver_after.le(receiver_limits).set_axis(departures)
@@ -179,8 +198,8 @@ def simulate_kangtian_detour(db: Session, version: str, start: datetime, end: da
     reasons.loc[persistent & receiver_ready & proposed.eq(0)] = "no_vehicles"
     reasons.loc[moved.gt(0)] = "trial"
     after = baseline.copy()
-    after.loc[departures, "xingfeng_west"] -= moved
-    for key in ("xingfeng_south", "hengfu_west"):
+    after.loc[departures, source_key] -= moved
+    for key in receivers:
         after.loc[arrivals, key] += moved.to_numpy()
     return {
         "moved": int(moved.sum()),
@@ -192,7 +211,7 @@ def simulate_kangtian_detour(db: Session, version: str, start: datetime, end: da
             "total_intervals": len(departures),
             "reasons": reasons.value_counts().to_dict(),
             "blocked_receivers": [
-                key for key in DETOUR_RECEIVERS
+                key for key in receivers
                 if (~receiver_fits[key] & reasons.eq("receiver_pressure")).any()
             ],
             "trial_times": [timestamp.isoformat() for timestamp in moved.index[moved.gt(0)]],
