@@ -324,3 +324,20 @@ select option { color: #dcebf5; background: #0d1c2c; }
 .intervention-assessment__notice { padding: 7px; background: rgba(16,38,55,.56); border-radius: 4px; }
 .intervention-assessment__period { color: #8da6bb; font-size: 10px; }
 .intervention-assessment__badge { display: inline-block; padding: 4px 7px; border: 1px solid rgba(54,201,210,.3); border-radius: 999px; color: #8ce4df !important; font-size: 10px !important; }
+
+.detour { margin-top: 10px; }
+.detour-routes { display: grid; gap: 6px; margin: 8px 0 12px; padding: 0; list-style: none; }
+.detour-routes li { display: grid; grid-template-columns: 14px 1fr auto; align-items: center; gap: 7px; font-size: 12px; color: #d9edf8; }
+.detour-routes i { height: 4px; border-radius: 4px; }
+.detour-routes strong { font-variant-numeric: tabular-nums; }
+.detour-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.detour-inputs label { display: grid; align-content: start; gap: 4px; }
+.detour-result { margin: 10px 0 4px; }
+.detour-result strong { color: #f3f8fc; font-size: 16px; }
+.detour th[scope="row"] { font-weight: 500; }
+.detour td { font-variant-numeric: tabular-nums; }
+.detour-dot { display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; }
+.detour-increase { color: #ffbc63; }
+.detour-decrease { color: #64caff; }
+.detour-chart { margin-top: 10px; }
+.detour-note { margin-bottom: 0; }

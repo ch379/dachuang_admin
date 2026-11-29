@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import get_db, init_db
 from app.intervention_assessment import assess_signal_adjustment
-from app.merge_scenario import DEFAULT_RECEIVER, simulate_merge
+from app.merge_scenario import DEFAULT_RECEIVER, simulate_kangtian_detour, simulate_merge
 from ml.versioned_inference import VERSION
 from app.schemas import (
     AnalysisPoint,
@@ -250,6 +250,19 @@ def intervention_assessment(
 ) -> dict:
     try:
         return assess_signal_adjustment(db, VERSION, start, end, target)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/kangtian-detour")
+def kangtian_detour(
+    start: datetime, end: datetime, vehicles: int = Query(default=3, ge=0),
+    arrival_minutes: int = Query(default=0), db: Session = Depends(get_db),
+) -> dict:
+    if arrival_minutes not in (0, 5):
+        raise HTTPException(status_code=400, detail="请选择在同一或下一个 5 分钟区间到达。")
+    try:
+        return simulate_kangtian_detour(db, VERSION, start, end, vehicles, arrival_minutes)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

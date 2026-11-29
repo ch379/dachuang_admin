@@ -93,3 +93,8 @@ export async function fetchInterventionAssessment(params, signal) {
   const { data } = await api.get("/api/intervention-assessment", { params, signal });
   return data;
 }
+
+export async function fetchKangtianDetour(params, signal) {
+  const { data } = await api.get("/api/kangtian-detour", { params, signal });
+  return data;
+}

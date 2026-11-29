@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import InterventionAssessment from "./InterventionAssessment";
+import KangtianDetour from "./KangtianDetour";
+import diversionRoutes from "./diversionRoutes.json";
 import AMapLoader from "@amap/amap-jsapi-loader";
 import {
   Area,
@@ -249,6 +251,7 @@ function App() {
   const [executedActions, setExecutedActions] = useState({});
   const [selectedInterventionTargetId, setSelectedInterventionTargetId] = useState("");
   const [showInterventionAssessment, setShowInterventionAssessment] = useState(false);
+  const [showDetour, setShowDetour] = useState(false);
   const [loadedPredictionContext, setLoadedPredictionContext] = useState({
     end: "",
     site: "",
@@ -589,6 +592,27 @@ function App() {
       overlaysRef.current.push(polyline);
     });
   }, [intersections, routes, directionFlows, siteDirections, selectedSite, selectedDirection, mapReady, predictionOptions, selectMapSite]);
+
+  useEffect(() => {
+    if (!showDetour || !mapReady) return;
+    const map = mapRef.current;
+    const { Polyline } = AMapRef.current;
+    const lines = diversionRoutes.map((route) => new Polyline({
+      path: route.path,
+      strokeColor: route.color,
+      strokeWeight: route.id === "direct" ? 8 : 5,
+      strokeOpacity: 1,
+      strokeStyle: route.id === "direct" ? "solid" : "dashed",
+      strokeDasharray: [9, 5],
+      lineJoin: "round",
+      showDir: true,
+      zIndex: route.id === "direct" ? 106 : 108,
+      bubble: true,
+    }));
+    lines.forEach((line) => line.setMap(map));
+    map.setFitView(lines, false, [48, 40, 104, 40]);
+    return () => lines.forEach((line) => line.setMap(null));
+  }, [showDetour, mapReady]);
 
   useEffect(() => {
     if (!popupOpen || !selectedSite || !mapRef.current || !popupRef.current || !mapContainerRef.current) {
@@ -1056,6 +1080,20 @@ function App() {
                 </div>
               </div>
             ) : null}
+
+            <section className="merge-scenario" aria-labelledby="kangtian-detour-title">
+              <div className="panel-head">
+                <h2 id="kangtian-detour-title">康田路改道情景试算</h2>
+              </div>
+              <button type="button" className="intervention-assessment__button"
+                aria-expanded={showDetour} disabled={!appliedRange.start || !appliedRange.end}
+                onClick={() => setShowDetour((value) => !value)}>
+                {showDetour ? "收起改道试算" : "查看路线与车流变化"}
+              </button>
+              {showDetour && (
+                <KangtianDetour start={appliedRange.start} end={appliedRange.end} routes={diversionRoutes} />
+              )}
+            </section>
 
             <section className="merge-scenario" aria-labelledby="intervention-assessment-title">
               <div className="panel-head">
