@@ -1,7 +1,7 @@
 [
   {
     "id": "direct",
-    "label": "?? ? ???",
+    "label": "沿星峰路向西",
     "color": "#64caff",
     "meters": 533,
     "path": [
@@ -65,7 +65,7 @@
   },
   {
     "id": "detour",
-    "label": "?? ? ????????",
+    "label": "经星光大道、康田路",
     "color": "#ffbc63",
     "meters": 895,
     "path": [
