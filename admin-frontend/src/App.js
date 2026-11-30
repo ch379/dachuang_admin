@@ -3,7 +3,6 @@ import InterventionAssessment from "./InterventionAssessment";
 import KangtianDetour from "./KangtianDetour";
 import kangtianRoutes from "./diversionRoutes.json";
 import xingfengRoutes from "./xingfengDiversionRoutes.json";
-import hengfuRoutes from "./hengfuDiversionRoutes.json";
 import AMapLoader from "@amap/amap-jsapi-loader";
 import {
   Area,
@@ -223,42 +222,23 @@ function PopupChartTooltip({ active, payload, label }) {
   );
 }
 
-const DIVERSION_SITES = { kangtian: "康田路", xingfeng: "星峰路", hengfu: "恒福路" };
+const DIVERSION_SITES = {
+  kangtian: "星峰路—康田路交叉口（西侧）",
+  xingfeng: "星峰路交叉口（东侧）",
+};
 const DIVERSION_OPTIONS = {
   "kangtian-xingfeng": {
     simulation: "kangtian-eastbound",
-    trip: "康田路西侧至星峰路东侧",
     paths: kangtianRoutes,
   },
   "xingfeng-kangtian": {
     simulation: "xingfeng-westbound",
-    trip: "星峰路东侧至康田路西侧",
     paths: xingfengRoutes,
     pending: [
       "星峰路东侧 · 缺少左转计数",
       "恒福路附近 · 核实右转支路是否经过 S05 计数线",
-      "康田路口 · 核实绕行车辆是否经过 S21 计数线",
+      "星峰路—康田路交叉口 · 核实绕行车辆是否经过 S21 计数线",
     ],
-  },
-  "kangtian-hengfu": {
-    trip: "康田路西侧至恒福路东侧",
-    paths: hengfuRoutes["kangtian-hengfu"],
-    roads: ["经星峰路、星光大道", "经康田路、星光大道掉头"],
-  },
-  "hengfu-kangtian": {
-    trip: "恒福路东侧至康田路西侧",
-    paths: hengfuRoutes["hengfu-kangtian"],
-    roads: ["经星光大道、星峰路", "经星光大道掉头、康田路"],
-  },
-  "xingfeng-hengfu": {
-    trip: "星峰路东侧至恒福路东侧",
-    paths: hengfuRoutes["xingfeng-hengfu"],
-    roads: ["经星光大道", "经康田路、星光大道掉头"],
-  },
-  "hengfu-xingfeng": {
-    trip: "恒福路东侧至星峰路东侧",
-    paths: hengfuRoutes["hengfu-xingfeng"],
-    roads: ["经星光大道", "经康田路绕回星峰路，途中掉头"],
   },
 };
 const DIVERSION_PAIRS = Object.keys(DIVERSION_OPTIONS).map((key) => key.split("-"));
@@ -644,7 +624,7 @@ function App() {
   useEffect(() => {
     if (!showDetour || !mapReady || !detourPaths) return;
     const map = mapRef.current;
-    const { Polyline } = AMapRef.current;
+    const { Marker, Polyline } = AMapRef.current;
     const lines = detourPaths.map((route) => new Polyline({
       path: route.path,
       strokeColor: route.color,
@@ -657,10 +637,22 @@ function App() {
       zIndex: route.id === "direct" ? 106 : 108,
       bubble: true,
     }));
-    lines.forEach((line) => line.setMap(map));
+    const [{ path }] = detourPaths;
+    const endpoints = [
+      { position: path[0], role: "起点", site: detourOrigin },
+      { position: path[path.length - 1], role: "终点", site: detourDestination },
+    ].map(({ position, role, site }) => new Marker({
+      position,
+      anchor: "bottom-center",
+      title: `${role} · ${DIVERSION_SITES[site]}`,
+      content: `<div class="detour-endpoint">${role} · ${DIVERSION_SITES[site]}</div>`,
+      zIndex: 110,
+    }));
+    const overlays = [...lines, ...endpoints];
+    overlays.forEach((overlay) => overlay.setMap(map));
     map.setFitView(lines, false, [48, 40, 104, 40]);
-    return () => lines.forEach((line) => line.setMap(null));
-  }, [showDetour, mapReady, detourPaths]);
+    return () => overlays.forEach((overlay) => overlay.setMap(null));
+  }, [showDetour, mapReady, detourPaths, detourOrigin, detourDestination]);
 
   useEffect(() => {
     if (!popupOpen || !selectedSite || !mapRef.current || !popupRef.current || !mapContainerRef.current) {
@@ -1166,14 +1158,13 @@ function App() {
                   )}
                   {detourOption ? (
                     <>
-                      <p>同一起终点 · {detourOption.trip}</p>
                       <ul className="detour-routes" aria-label="地图路线图例">
-                        {detourPaths.map((route, index) => (
+                        {detourPaths.map((route) => (
                           <li key={route.id}>
                             <i className={route.id === "detour" ? "detour-route-dashed" : ""} style={{ color: route.color }} />
                             <span>
                               {route.id === "detour" ? "绕行路线" : "原路线"}
-                              <small>{detourOption.roads?.[index] || route.label}</small>
+                              <small>{route.label}</small>
                             </span>
                             <strong>{route.meters} 米</strong>
                           </li>
@@ -1185,19 +1176,12 @@ function App() {
                           <ul>{detourOption.pending.map((item) => <li key={item}>{item}</li>)}</ul>
                         </div>
                       )}
-                      {detourOption.simulation ? (
-                        appliedRange.start && appliedRange.end
-                          ? <KangtianDetour key={`${detourOption.simulation}|${appliedRange.start}|${appliedRange.end}`} route={detourOption.simulation}
-                              start={appliedRange.start} end={appliedRange.end} />
-                          : <p role="status">请选择地图时段开始试算。</p>
-                      ) : (
-                        <div className="detour-decision">
-                          <strong>建议保持原路线</strong>
-                          <p>绕行多走 {detourPaths[1].meters - detourPaths[0].meters} 米，途中需要掉头。绕行经过的转向和检测线仍待核实。</p>
-                        </div>
-                      )}
+                      {appliedRange.start && appliedRange.end
+                        ? <KangtianDetour key={`${detourOption.simulation}|${appliedRange.start}|${appliedRange.end}`} route={detourOption.simulation}
+                            start={appliedRange.start} end={appliedRange.end} />
+                        : <p role="status">请选择地图时段开始试算。</p>}
                     </>
-                  ) : <p role="status">选择起点和终点查看改道路线。</p>}
+                  ) : <p role="status">选择起点和终点查看改道路线。恒福路交叉口的备选路线待核实。</p>}
                 </div>
               )}
             </section>

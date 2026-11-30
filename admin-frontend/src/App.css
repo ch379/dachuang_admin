@@ -330,6 +330,26 @@ select option { color: #dcebf5; background: #0d1c2c; }
 .detour-selection { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .detour-selection label { display: grid; gap: 4px; }
 .detour-clear { margin-top: 7px; }
+.detour-endpoint {
+  position: relative;
+  margin-bottom: 7px;
+  padding: 4px 8px;
+  border: 1px solid #7bd0f8;
+  border-radius: 5px;
+  background: #102637;
+  color: #e6f4fb;
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.detour-endpoint::after {
+  position: absolute;
+  top: 100%;
+  left: calc(50% - 4px);
+  border: 4px solid transparent;
+  border-top-color: #7bd0f8;
+  content: "";
+}
 .detour-inputs { margin-top: 8px; }
 .detour-routes { display: grid; gap: 6px; margin: 8px 0 12px; padding: 0; list-style: none; }
 .detour-routes li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: start; gap: 8px; padding: 6px 0; color: #d9edf8; font-size: 12px; }
