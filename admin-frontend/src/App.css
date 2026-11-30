@@ -328,6 +328,13 @@ select option { color: #dcebf5; background: #0d1c2c; }
 
 .detour { margin-top: 10px; }
 .detour-selection { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.detour-selection { display: block; }
+.detour-recommendations { display: grid; gap: 8px; }
+.detour-recommendation-card { display: grid; gap: 5px; width: 100%; padding: 11px; border: 1px solid #385469; border-radius: 6px; background: #102637; color: #d9edf8; text-align: left; cursor: pointer; }
+.detour-recommendation-card.is-active { border-color: #64caff; box-shadow: 0 0 0 1px #64caff inset; }
+.detour-recommendation-card__eyebrow { color: #7ce4d8; font-size: 11px; }
+.detour-recommendation-card strong { font-size: 15px; }
+.detour-recommendation-card > span:last-child { color: #aac3d7; font-size: 12px; }
 .detour-selection label { display: grid; gap: 4px; }
 .detour-clear { margin-top: 7px; }
 .detour-endpoint {
@@ -371,4 +378,6 @@ select option { color: #dcebf5; background: #0d1c2c; }
 .detour-increase { color: #ffbc63; }
 .detour-decrease { color: #64caff; }
 .detour-chart { margin-top: 10px; }
+.detour-chart__title { display: block; margin: 0 0 6px; color: #d9edf8; font-size: 12px; }
+.detour-chart__empty { margin: 0; color: #aac3d7; font-size: 12px; }
 .detour-note { margin-bottom: 0; }

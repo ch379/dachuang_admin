@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import InterventionAssessment from "./InterventionAssessment";
 import KangtianDetour from "./KangtianDetour";
+import DetourRecommendations from "./DetourRecommendations";
 import kangtianRoutes from "./diversionRoutes.json";
 import xingfengRoutes from "./xingfengDiversionRoutes.json";
+import hengfuRoutes from "./hengfuDiversionRoutes.json";
 import AMapLoader from "@amap/amap-jsapi-loader";
 import {
   Area,
@@ -223,8 +225,9 @@ function PopupChartTooltip({ active, payload, label }) {
 }
 
 const DIVERSION_SITES = {
-  kangtian: "星峰路—康田路交叉口（西侧）",
-  xingfeng: "星峰路交叉口（东侧）",
+  kangtian: "康田路",
+  xingfeng: "星峰路",
+  hengfu: "恒福路",
 };
 const DIVERSION_OPTIONS = {
   "kangtian-xingfeng": {
@@ -240,9 +243,27 @@ const DIVERSION_OPTIONS = {
       "星峰路—康田路交叉口 · 核实绕行车辆是否经过 S21 计数线",
     ],
   },
+  "kangtian-hengfu": {
+    trip: "康田路至恒福路",
+    paths: hengfuRoutes["kangtian-hengfu"],
+    roads: ["经星峰路、星光大道", "经康田路、星光大道掉头"],
+  },
+  "hengfu-kangtian": {
+    trip: "恒福路至康田路",
+    paths: hengfuRoutes["hengfu-kangtian"],
+    roads: ["经星光大道、星峰路，直达康田路", "经星光大道掉头、康田路"],
+  },
+  "xingfeng-hengfu": {
+    trip: "星峰路至恒福路",
+    paths: hengfuRoutes["xingfeng-hengfu"],
+    roads: ["经星光大道", "经康田路、星光大道掉头"],
+  },
+  "hengfu-xingfeng": {
+    trip: "恒福路至星峰路",
+    paths: hengfuRoutes["hengfu-xingfeng"],
+    roads: ["经星光大道，直达星峰路", "经星光大道掉头、康田路"],
+  },
 };
-const DIVERSION_PAIRS = Object.keys(DIVERSION_OPTIONS).map((key) => key.split("-"));
-
 function App() {
   const [amapKey, setAmapKey] = useState("");
   const [intersections, setIntersections] = useState([]);
@@ -274,11 +295,9 @@ function App() {
   const [selectedInterventionTargetId, setSelectedInterventionTargetId] = useState("");
   const [showInterventionAssessment, setShowInterventionAssessment] = useState(false);
   const [showDetour, setShowDetour] = useState(false);
-  const [detourOrigin, setDetourOrigin] = useState("");
-  const [detourDestination, setDetourDestination] = useState("");
-  const detourOrigins = [...new Set(DIVERSION_PAIRS.filter(([, to]) => !detourDestination || to === detourDestination).map(([from]) => from))];
-  const detourDestinations = [...new Set(DIVERSION_PAIRS.filter(([from]) => !detourOrigin || from === detourOrigin).map(([, to]) => to))];
-  const detourOption = DIVERSION_OPTIONS[`${detourOrigin}-${detourDestination}`];
+  const [selectedDetourKey, setSelectedDetourKey] = useState("");
+  const [detourOrigin, detourDestination] = selectedDetourKey.split("-");
+  const detourOption = DIVERSION_OPTIONS[selectedDetourKey];
   const detourPaths = detourOption?.paths;
   const [loadedPredictionContext, setLoadedPredictionContext] = useState({
     end: "",
@@ -502,6 +521,10 @@ function App() {
   useEffect(() => {
     setExecutedActions({});
     setSelectedInterventionTargetId("");
+  }, [appliedRange.start, appliedRange.end]);
+
+  useEffect(() => {
+    setSelectedDetourKey("");
   }, [appliedRange.start, appliedRange.end]);
 
   useEffect(() => {
@@ -1133,38 +1156,28 @@ function App() {
               {showDetour && (
                 <div className="detour">
                   <div className="detour-selection">
-                    <label>起点
-                      <select value={detourOrigin} onChange={(event) => setDetourOrigin(event.target.value)}>
-                        <option value="">请选择起点</option>
-                        {detourOrigins.map((site) => (
-                          <option key={site} value={site}>{DIVERSION_SITES[site]}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>终点
-                      <select value={detourDestination} onChange={(event) => setDetourDestination(event.target.value)}>
-                        <option value="">请选择终点</option>
-                        {detourDestinations.map((site) => (
-                          <option key={site} value={site}>{DIVERSION_SITES[site]}</option>
-                        ))}
-                      </select>
-                    </label>
+                    <DetourRecommendations
+                      start={appliedRange.start}
+                      end={appliedRange.end}
+                      selectedKey={selectedDetourKey}
+                      onSelect={setSelectedDetourKey}
+                    />
                   </div>
-                  {(detourOrigin || detourDestination) && (
+                  {selectedDetourKey && (
                     <button type="button" className="intervention-assessment__button detour-clear"
-                      onClick={() => { setDetourOrigin(""); setDetourDestination(""); }}>
-                      清除筛选
+                      onClick={() => setSelectedDetourKey("")}>
+                      收起路线详情
                     </button>
                   )}
                   {detourOption ? (
                     <>
                       <ul className="detour-routes" aria-label="地图路线图例">
-                        {detourPaths.map((route) => (
+                        {detourPaths.map((route, index) => (
                           <li key={route.id}>
                             <i className={route.id === "detour" ? "detour-route-dashed" : ""} style={{ color: route.color }} />
                             <span>
                               {route.id === "detour" ? "绕行路线" : "原路线"}
-                              <small>{route.label}</small>
+                              <small>{detourOption.roads?.[index] || route.label}</small>
                             </span>
                             <strong>{route.meters} 米</strong>
                           </li>
@@ -1172,16 +1185,20 @@ function App() {
                       </ul>
                       {detourOption.pending && (
                         <div className="detour-decision">
-                          <strong>条件试算 · 检测点待核实</strong>
+                          <strong>该路线的试算数据还需核对</strong>
                           <ul>{detourOption.pending.map((item) => <li key={item}>{item}</li>)}</ul>
+                          <p>这些是路线与现有检测数据的对应关系待确认，不表示没有车流数据。核实前，试算结果仅供参考。</p>
                         </div>
                       )}
-                      {appliedRange.start && appliedRange.end
+                      {detourOption.simulation && appliedRange.start && appliedRange.end
                         ? <KangtianDetour key={`${detourOption.simulation}|${appliedRange.start}|${appliedRange.end}`} route={detourOption.simulation}
                             start={appliedRange.start} end={appliedRange.end} />
-                        : <p role="status">请选择地图时段开始试算。</p>}
+                        : <div className="detour-decision">
+                            <strong>{detourOption.simulation ? "选择地图时段开始试算" : "路线对比"}</strong>
+                            <p>{detourOption.trip}，地图展示路线长度和路径。需要掉头的路线仅作为路径参考，暂不进行车流试算。</p>
+                          </div>}
                     </>
-                  ) : <p role="status">选择起点和终点查看改道路线。恒福路交叉口的备选路线待核实。</p>}
+                  ) : <p role="status">系统会根据顶部所选时间段自动评估已接入的改道方向。</p>}
                 </div>
               )}
             </section>

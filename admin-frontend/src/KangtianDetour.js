@@ -19,11 +19,23 @@ const format = new Intl.NumberFormat("zh-CN");
 const timeLabel = (value) => value?.replace("T", " ").slice(5, 16);
 const decisionReasons = [
   ["normal", "车流未持续超过同类时段参考线"],
-  ["short_or_fast", "车流偏高，但连续低速不足 10 分钟"],
+  ["short_or_fast", "车流偏高，但持续时间不足 10 分钟"],
   ["receiver_pressure", "绕行会使接收方向车流高于同类时段的历史参考线"],
   ["missing_evidence", "历史样本或有效车速不足"],
   ["no_vehicles", "试算可绕行车辆为零"],
 ];
+const reasonLabels = {
+  normal: "未持续达到拥堵筛查条件",
+  short_or_fast: "车流偏高，但持续时间不足 10 分钟",
+  receiver_pressure: "绕行后接收方向会超过历史参考线",
+  missing_evidence: "缺少可用的历史参考值或车速记录",
+  no_vehicles: "该区间没有可计入的绕行车辆",
+};
+const referenceLabels = {
+  "同星期类型同小时": "同星期类型同小时",
+  "同小时跨星期类型": "同小时（合并工作日和周末）",
+  "历史总体分布": "历史总体分布（时段差异较大）",
+};
 
 export default function KangtianDetour({ start, end, route }) {
   const counters = countersByRoute[route];
@@ -58,8 +70,11 @@ export default function KangtianDetour({ start, end, route }) {
   }, [start, end, route, vehicles, arrival]);
 
   const decision = result?.decision;
-  const recipients = counters.filter(({ key }) => decision?.blocked_receivers.includes(key));
+  const recipients = counters.filter(({ key }) => decision?.blocked_receivers?.includes(key));
   const hasTrial = decision?.eligible_intervals > 0;
+  const intervalCount = decision?.total_intervals || 0;
+  const plottedValues = (result?.timeline || []).flatMap((point) => counters.map(({ key }) => Math.abs(Number(point[key]) || 0)));
+  const chartExtent = Math.max(vehicles === "" ? 0 : Number(vehicles), ...plottedValues, 1);
 
   return (
     <>
@@ -82,19 +97,24 @@ export default function KangtianDetour({ start, end, route }) {
           {decision && (
             <div className="detour-decision" data-trial={hasTrial} aria-live="polite">
               <strong>{conditional
-                ? (hasTrial ? "部分时段通过已观测方向筛查" : "条件试算未筛出绕行时段")
-                : (hasTrial ? "部分时段可试行绕行" : "保持原路线")}</strong>
+                ? (hasTrial ? "筛出可进一步核查的时段" : "当前时段未筛出绕行时段")
+                : (hasTrial ? "筛出可进一步核查的时段" : "当前数据支持保持原路线")}</strong>
+              {!hasTrial && <p>本次检查 {intervalCount} 个 5 分钟区间，没有区间同时满足持续高流量和接收方向有余量的条件。</p>}
               {hasTrial && (
                 <p>{decision.eligible_intervals} 个 5 分钟区间符合条件，试算绕行 {format.format(result.moved)} 辆。</p>
               )}
-              {decisionReasons.map(([key, label]) => decision.reasons[key] > 0 && (
-                <p key={key}>{decision.reasons[key]} 个区间 · {label}</p>
+              {decisionReasons.map(([key]) => decision.reasons?.[key] > 0 && (
+                <p key={key}>{decision.reasons[key]} 个区间 · {reasonLabels[key]}</p>
               ))}
               {recipients.length > 0 && <p>接收压力涉及{recipients.map(({ name }) => name).join("、")}。</p>}
+              {Object.entries(decision.reference_levels || {}).map(([level, count]) => (
+                <p key={level}>参考口径：{referenceLabels[level] || level}，覆盖 {count} 个区间。</p>
+              ))}
               <details>
                 <summary>查看判定依据</summary>
-                <p>{counters[0].name}连续 10 分钟比同类时段通常更忙、车速落在历史较慢的四分之一，才评估绕行。</p>
+                <p>{counters[0].name}连续 10 分钟高于同类参考车流，才进入改道评估。车速作为影响观察值，不再作为缺失数据或单次偏快时的否决条件。</p>
                 <p>两处接收方向加上拟改道车辆后，车流都需在各自历史的八成分位线以内。参考按工作日或周末与小时匹配。</p>
+                <p>历史参考样本较少时，系统依次回退到合并工作日与周末的同小时分布、该方向历史总体分布，并标明实际口径。仍缺车速或参考数据的区间不会被当作拥堵或畅通的证据。</p>
                 {hasTrial && <p>符合条件的区间起点为 {decision.trial_times.map(timeLabel).join("、")}。</p>}
               </details>
             </div>
@@ -119,18 +139,32 @@ export default function KangtianDetour({ start, end, route }) {
               })}
             </tbody>
           </table>
-          {hasTrial && <div className="detour-chart" aria-label="各观测方向每五分钟的车辆增减">
+          <div className="detour-chart" aria-label="各观测方向每五分钟的车辆增减">
+            <strong className="detour-chart__title">各观测方向车流变化 · 每 5 分钟</strong>
             <ResponsiveContainer width="100%" height={155}>
               <BarChart data={result.timeline} margin={{ top: 6, right: 6, left: -24, bottom: 0 }}>
                 <CartesianGrid stroke="#294453" vertical={false} />
                 <XAxis dataKey="timestamp" tickFormatter={timeLabel} tick={{ fill: "#a8bfce", fontSize: 9 }} minTickGap={20} />
-                <YAxis allowDecimals={false} tick={{ fill: "#a8bfce", fontSize: 10 }} />
+                <YAxis allowDecimals={false} domain={[-chartExtent, chartExtent]} tick={{ fill: "#a8bfce", fontSize: 10 }} />
                 <ReferenceLine y={0} stroke="#627986" />
                 <Tooltip labelFormatter={timeLabel} formatter={(value, name) => [`${value > 0 ? "+" : ""}${value} 辆`, name]} />
-                {counters.map(({ key, name, color }) => <Bar key={key} dataKey={key} name={name} fill={color} isAnimationActive={false} />)}
+                {counters.map(({ key, name, color }) => (
+                  <Bar
+                    key={key}
+                    dataKey={key}
+                    name={name}
+                    fill={color}
+                    barSize={3}
+                    isAnimationActive={false}
+                    shape={({ x, y, width, height, value }) => value === 0
+                      ? <line x1={x + width / 2} x2={x + width / 2} y1={y - 2} y2={y + 2} stroke={color} strokeWidth={1} />
+                      : <rect x={x} y={Math.min(y, y + height)} width={width} height={Math.abs(height)} fill={color} />}
+                  />
+                ))}
               </BarChart>
             </ResponsiveContainer>
-          </div>}
+            {!hasTrial && <p className="detour-chart__empty">当前没有符合条件的区间，图中各方向变化为 0。</p>}
+          </div>
         </>
       )}
       <p className="detour-note">{conditional

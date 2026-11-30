@@ -4,6 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
+import numpy as np
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
@@ -136,12 +137,38 @@ def _reference_thresholds(history: pd.DataFrame, window: pd.DatetimeIndex, flow_
     history = history.copy()
     history["speed"] = history["speed"].where(history["speed"] > 0)
     thresholds = {}
+    reference_levels = []
     buckets = [history.index.dayofweek >= 5, history.index.hour]
     for key in [*flow_keys, "speed"]:
         groups = history[key].groupby(buckets)
-        thresholds[key] = groups.quantile(.25 if key == "speed" else .8).where(groups.count() >= MIN_REFERENCE_SAMPLES)
-    lookup = pd.MultiIndex.from_arrays([window.dayofweek >= 5, window.hour])
-    return pd.DataFrame(thresholds).reindex(lookup).set_axis(window)
+        same_day_type = groups.quantile(.25 if key == "speed" else .8).where(
+            groups.count() >= MIN_REFERENCE_SAMPLES
+        )
+        hour_groups = history[key].groupby(history.index.hour)
+        same_hour = hour_groups.quantile(.25 if key == "speed" else .8).where(
+            hour_groups.count() >= MIN_REFERENCE_SAMPLES
+        )
+        overall = history[key].quantile(.25 if key == "speed" else .8)
+        lookup = pd.MultiIndex.from_arrays([window.dayofweek >= 5, window.hour])
+        exact_values = same_day_type.reindex(lookup).to_numpy()
+        hour_values = same_hour.reindex(window.hour).to_numpy()
+        values = pd.Series(exact_values, index=window)
+        values = values.fillna(pd.Series(hour_values, index=window)).fillna(overall)
+        thresholds[key] = values
+        reference_levels.append(pd.Series(
+            np.select(
+                [pd.notna(exact_values), pd.notna(hour_values)],
+                ["同星期类型同小时", "同小时跨星期类型"],
+                default="历史总体分布",
+            ),
+            index=window,
+        ))
+    result = pd.DataFrame(thresholds, index=window)
+    result["reference_level"] = pd.concat(reference_levels, axis=1).apply(
+        lambda row: max(row, key=lambda level: ["同星期类型同小时", "同小时跨星期类型", "历史总体分布"].index(level)),
+        axis=1,
+    )
+    return result
 
 
 def simulate_kangtian_detour(db: Session, version: str, start: datetime, end: datetime,
@@ -173,11 +200,9 @@ def simulate_kangtian_detour(db: Session, version: str, start: datetime, end: da
     thresholds = _reference_thresholds(history, pressure_window.union(window), flow_keys)
     upstream = observed.reindex(pressure_window)
     source_limits = thresholds.reindex(pressure_window)
-    evidence = upstream[source_key].notna() & upstream["speed"].gt(0)
-    evidence &= source_limits[[source_key, "speed"]].notna().all(axis=1)
+    evidence = upstream[source_key].notna() & source_limits[source_key].notna()
     high_flow = upstream[source_key].gt(source_limits[source_key])
-    slow = upstream["speed"].le(source_limits["speed"])
-    persistent = (high_flow & slow & evidence).rolling(PRESSURE_INTERVALS).sum().eq(PRESSURE_INTERVALS).loc[departures]
+    persistent = (high_flow & evidence).rolling(PRESSURE_INTERVALS).sum().eq(PRESSURE_INTERVALS).loc[departures]
     source_ready = evidence.rolling(PRESSURE_INTERVALS).sum().eq(PRESSURE_INTERVALS).loc[departures]
     receiver_limits = thresholds.loc[arrivals, list(receivers)]
     receiver_ready = receiver_limits.notna().all(axis=1).set_axis(departures)
@@ -218,6 +243,7 @@ def simulate_kangtian_detour(db: Session, version: str, start: datetime, end: da
             "evaluation_minutes": PRESSURE_INTERVALS * 5,
             "flow_percentile": 80,
             "speed_percentile": 25,
+            "reference_levels": thresholds.loc[departures, "reference_level"].value_counts().to_dict(),
         },
         "summary": {
             key: {"before": int(baseline[key].sum()), "after": int(after[key].sum())}
