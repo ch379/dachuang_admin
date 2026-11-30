@@ -18,8 +18,8 @@ const countersByRoute = {
 const format = new Intl.NumberFormat("zh-CN");
 const timeLabel = (value) => value?.replace("T", " ").slice(5, 16);
 const decisionReasons = [
-  ["normal", "车流在历史常见范围内"],
-  ["short_or_fast", "车流偏高，仍未同时满足持续偏高和低速条件"],
+  ["normal", "车流未持续超过同类时段参考线"],
+  ["short_or_fast", "车流偏高，但连续低速不足 10 分钟"],
   ["receiver_pressure", "绕行会使接收方向车流高于同类时段的历史参考线"],
   ["missing_evidence", "历史样本或有效车速不足"],
   ["no_vehicles", "试算可绕行车辆为零"],
@@ -93,7 +93,7 @@ export default function KangtianDetour({ start, end, route }) {
               {recipients.length > 0 && <p>接收压力涉及{recipients.map(({ name }) => name).join("、")}。</p>}
               <details>
                 <summary>查看判定依据</summary>
-                <p>{counters[0].name}连续 15 分钟比同类时段通常更忙、车速落在历史较慢的四分之一，才评估绕行。</p>
+                <p>{counters[0].name}连续 10 分钟比同类时段通常更忙、车速落在历史较慢的四分之一，才评估绕行。</p>
                 <p>两处接收方向加上拟改道车辆后，车流都需在各自历史的八成分位线以内。参考按工作日或周末与小时匹配。</p>
                 {hasTrial && <p>符合条件的区间起点为 {decision.trial_times.map(timeLabel).join("、")}。</p>}
               </details>

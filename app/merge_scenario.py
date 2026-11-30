@@ -29,7 +29,7 @@ DETOUR_SCENARIOS = {
         {"hengfu_north": "S05", "kangtian_south": "S21"},
     ),
 }
-PRESSURE_INTERVALS = 3
+PRESSURE_INTERVALS = 2
 MIN_REFERENCE_SAMPLES = 36
 
 
@@ -215,6 +215,9 @@ def simulate_kangtian_detour(db: Session, version: str, start: datetime, end: da
                 if (~receiver_fits[key] & reasons.eq("receiver_pressure")).any()
             ],
             "trial_times": [timestamp.isoformat() for timestamp in moved.index[moved.gt(0)]],
+            "evaluation_minutes": PRESSURE_INTERVALS * 5,
+            "flow_percentile": 80,
+            "speed_percentile": 25,
         },
         "summary": {
             key: {"before": int(baseline[key].sum()), "after": int(after[key].sum())}
