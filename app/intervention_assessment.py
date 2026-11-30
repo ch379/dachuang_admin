@@ -147,7 +147,10 @@ def _historical_link(source: pd.Series, target: pd.Series) -> dict:
             candidates.append((abs(float(correlation)), lag, float(correlation), len(aligned)))
     if not candidates:
         return {"status": "insufficient", "sample_count": len(joined), "best_lag_minutes": None, "correlation": None}
-    _, lag, correlation, count = max(candidates)
+    _, lag, correlation, count = max(
+        candidates,
+        key=lambda candidate: (candidate[0], -candidate[1]),
+    )
     return {
         "status": "observed_association",
         "sample_count": count,
@@ -184,8 +187,14 @@ def assess_signal_adjustment(db: Session, version: str, start: datetime, end: da
 
     all_source = _source_series(db, version)
     source_history = all_source["left"].add(all_source["through_right"])
-    target_history = _target_series(db, version, target)
-    historical_link = _historical_link(source_history, target_history)
+    historical_links = []
+    for option in options:
+        target_history = _target_series(db, version, option["value"])
+        historical_links.append({
+            **option,
+            **_historical_link(source_history, target_history),
+        })
+    historical_link = next(item for item in historical_links if item["value"] == target)
     source_counts = source_window.sum(min_count=1)
     stream_names = {"left": "左转单车道", "through_right": "直行、右转合计"}
     source_summary = [
@@ -206,5 +215,6 @@ def assess_signal_adjustment(db: Session, version: str, start: datetime, end: da
         "options": options,
         "timeline": points,
         "historical_link": historical_link,
+        "historical_links": historical_links,
         "notice": "显示的是历史实测及时间关联，不是信号干预后的因果预测。",
     }

@@ -325,6 +325,19 @@ select option { color: #dcebf5; background: #0d1c2c; }
 .intervention-assessment__notice { padding: 7px; background: rgba(16,38,55,.56); border-radius: 4px; }
 .intervention-assessment__period { color: #8da6bb; font-size: 10px; }
 .intervention-assessment__badge { display: inline-block; padding: 4px 7px; border: 1px solid rgba(54,201,210,.3); border-radius: 999px; color: #8ce4df !important; font-size: 10px !important; }
+.intervention-assessment__links { display: grid; gap: 5px; margin: 12px 0; }
+.intervention-assessment__links-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.intervention-assessment__links-heading h3 { margin: 0; color: #d8e7f2; font-size: 12px; font-weight: 600; }
+.intervention-assessment__links-heading span { color: #8da6bb; font-size: 10px; }
+.intervention-assessment__link-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; text-align: left; color: #d8e7f2; background: rgba(16,38,55,.72); border: 1px solid rgba(130,200,255,.12); border-radius: 5px; cursor: pointer; }
+.intervention-assessment__link-row[aria-pressed="true"] { border-color: rgba(54,201,210,.65); background: rgba(20,68,80,.48); }
+.intervention-assessment__link-rank { color: #8da6bb; font: 11px "IBM Plex Mono", monospace; text-align: center; }
+.intervention-assessment__link-name, .intervention-assessment__link-value { display: grid; gap: 2px; min-width: 0; }
+.intervention-assessment__link-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 500; }
+.intervention-assessment__link-name small, .intervention-assessment__link-value small { color: #8da6bb; font-size: 9px; }
+.intervention-assessment__link-value { text-align: right; }
+.intervention-assessment__link-value strong { color: #70d9df; font: 12px "IBM Plex Mono", monospace; }
+.intervention-assessment__empty { margin: 0; padding: 9px; color: #9bb4c9; background: rgba(16,38,55,.6); border-radius: 5px; }
 
 .detour { margin-top: 10px; }
 .detour-selection { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }

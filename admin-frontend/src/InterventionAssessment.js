@@ -47,6 +47,15 @@ export default function InterventionAssessment({ start, end }) {
     [timeline]
   );
   const association = assessment?.historical_link;
+  const rankedAssociations = useMemo(
+    () => [...(assessment?.historical_links || [])]
+      .sort((first, second) => {
+        if (first.correlation == null) return second.correlation == null ? 0 : 1;
+        if (second.correlation == null) return -1;
+        return Math.abs(second.correlation) - Math.abs(first.correlation);
+      }),
+    [assessment]
+  );
 
   return (
     <div className="intervention-assessment">
@@ -63,14 +72,31 @@ export default function InterventionAssessment({ start, end }) {
         </article>
       </div>
 
-      <label className="intervention-assessment__select">
-        对照哪个实测点
-        <select value={target} onChange={(event) => setTarget(event.target.value)}>
-          {(assessment?.options || []).map((option) => (
-            <option key={option.value} value={option.value}>{option.kind} · {option.label}</option>
-          ))}
-        </select>
-      </label>
+      <section className="intervention-assessment__links" aria-label="所有观测点的历史关联">
+        <div className="intervention-assessment__links-heading">
+          <h3>路口历史关联排名</h3>
+          <span>按关联强度排序</span>
+        </div>
+        {rankedAssociations.length ? rankedAssociations.map((item, index) => (
+          <button
+            className="intervention-assessment__link-row"
+            key={item.value}
+            type="button"
+            aria-pressed={target === item.value}
+            onClick={() => setTarget(item.value)}
+          >
+            <span className="intervention-assessment__link-rank">{index + 1}</span>
+            <span className="intervention-assessment__link-name">
+              <strong>{item.label}</strong>
+              <small>{item.kind} · {item.correlation == null ? "历史样本不足" : item.correlation > 0 ? "历史同向变化" : "历史反向变化"}</small>
+            </span>
+            <span className="intervention-assessment__link-value">
+              <strong>{item.correlation == null ? "样本不足" : `r ${item.correlation > 0 ? "+" : ""}${item.correlation}`}</strong>
+              <small>{item.best_lag_minutes == null ? "—" : `领先 ${item.best_lag_minutes} 分钟`}</small>
+            </span>
+          </button>
+        )) : <p className="intervention-assessment__empty">当前数据中没有达到样本要求的观测点。</p>}
+      </section>
 
       {error ? <p role="alert">{error}</p> : null}
       {!assessment && !error ? <p role="status">正在读取所选时段的实测车流…</p> : null}
@@ -107,7 +133,7 @@ export default function InterventionAssessment({ start, end }) {
             </ResponsiveContainer>
           </div>
           <p className="intervention-assessment__notice">
-            {assessment.notice} r 的范围是 −1 到 1，越接近两端代表历史变化越同步或相反。此值已扣除常见星期和时刻规律，按历史记录中 0–30 分钟的时差计算。样本 {number.format(association?.sample_count || 0)} 个（{association?.period || "历史样本不足"}）。相关性不能证明干预会造成下游变化。
+            {assessment.notice} 起点车流按康田路西向东的两组车道计数合计。排名使用扣除星期和时刻规律后的历史变化，按 |r| 从强到弱排列，并检查 0–30 分钟时差。当前选中点位共有 {number.format(association?.sample_count || 0)} 个对齐样本（{association?.period || "历史样本不足"}）。相关性不能证明干预会造成其他路口变化。
           </p>
           <p className="intervention-assessment__period">当前实测窗口 {start.replace("T", " ")} 至 {end.replace("T", " ")}。图表展示每 5 分钟观测值。</p>
         </>
