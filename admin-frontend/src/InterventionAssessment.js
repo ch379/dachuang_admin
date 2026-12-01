@@ -1,12 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   CartesianGrid,
-  Bar,
-  BarChart,
-  Cell,
   Line,
   LineChart,
-  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -64,6 +60,12 @@ export default function InterventionAssessment({ start, end }) {
   const associationChart = rankedAssociations.map((item, index) => ({
     ...item,
     rank: index + 1,
+    chartLabel: item.kind === "交叉口方向"
+      ? item.label.split(" · ")[0].replace(/交叉口$/, "")
+      : item.label.replace("合流区", ""),
+    chartDirection: item.kind === "交叉口方向"
+      ? item.label.split(" · ")[1] || ""
+      : item.label.includes("匝道") ? "匝道" : "主线",
     score: item.correlation ?? 0,
   }));
 
@@ -85,70 +87,42 @@ export default function InterventionAssessment({ start, end }) {
       <section className="intervention-assessment__links" aria-label="所有观测点的历史关联图表">
         <div className="intervention-assessment__links-heading">
           <h3>路口历史关联</h3>
-          <span>按 |r| 排序 · 点击图表行查看实测曲线</span>
+          <span>按 |r| 排序 · 点击项目查看实测曲线</span>
         </div>
         {rankedAssociations.length ? (
-          <div className="intervention-assessment__association-chart">
-            <ResponsiveContainer width="100%" height={Math.max(300, associationChart.length * 56)}>
-              <BarChart
-                data={associationChart}
-                layout="vertical"
-                margin={{ top: 8, right: 22, bottom: 8, left: 4 }}
-                barCategoryGap={10}
-                onClick={(event) => {
-                  if (event?.activePayload?.[0]?.payload?.value) {
-                    setTarget(event.activePayload[0].payload.value);
-                  }
-                }}
+          <div className="intervention-assessment__association-list">
+            <div className="intervention-assessment__association-scale"><span>反向 −1</span><span>0</span><span>同向 +1</span></div>
+            {associationChart.map((item) => (
+              <button
+                className="intervention-assessment__association-item"
+                key={item.value}
+                type="button"
+                aria-pressed={item.value === target}
+                onClick={() => setTarget(item.value)}
               >
-                <CartesianGrid stroke="rgba(148,163,184,0.1)" horizontal={false} />
-                <XAxis
-                  type="number"
-                  domain={[-1, 1]}
-                  ticks={[-1, -0.5, 0, 0.5, 1]}
-                  tickFormatter={(value) => value === 0 ? "0" : value.toFixed(1)}
-                  tick={{ fill: "#8da6bb", fontSize: 9 }}
-                  axisLine={{ stroke: "rgba(148,163,184,0.28)" }}
-                  tickLine={false}
-                />
-                <YAxis
-                  type="category"
-                  dataKey="label"
-                  width={142}
-                  interval={0}
-                  tick={{ fill: "#d5e4ee", fontSize: 10 }}
-                  tickLine={false}
-                  axisLine={false}
-                />
-                <ReferenceLine x={0} stroke="#b8c9d6" strokeOpacity={0.6} />
-                <Tooltip
-                  cursor={{ fill: "rgba(113,154,180,0.1)" }}
-                  content={({ active, payload }) => {
-                    const item = payload?.[0]?.payload;
-                    if (!active || !item) return null;
-                    return (
-                      <div className="intervention-assessment__chart-tooltip">
-                        <strong>{item.label}</strong>
-                        <span>{item.kind} · r {item.correlation == null ? "样本不足" : `${item.correlation > 0 ? "+" : ""}${item.correlation}`}</span>
-                        <span>{item.correlation == null ? "无法计算时差" : `上游领先 ${item.best_lag_minutes} 分钟`}</span>
-                        <span>{item.value === target ? "当前查看" : "点击查看该点曲线"}</span>
-                      </div>
-                    );
-                  }}
-                />
-                <Bar dataKey="score" minPointSize={2} maxBarSize={20} isAnimationActive={false} cursor="pointer">
-                  {associationChart.map((item) => (
-                    <Cell
-                      key={item.value}
-                      fill={item.correlation == null ? ASSOCIATION_COLORS.neutral : item.correlation >= 0 ? ASSOCIATION_COLORS.positive : ASSOCIATION_COLORS.negative}
-                      fillOpacity={item.value === target ? 1 : 0.7}
-                      stroke={item.value === target ? "#eaf8ff" : "none"}
-                      strokeWidth={item.value === target ? 1 : 0}
-                    />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
+                <span className="intervention-assessment__association-name">
+                  <strong>{item.chartLabel}</strong>
+                  <small>{item.chartDirection}</small>
+                </span>
+                <span className="intervention-assessment__association-track" aria-hidden="true">
+                  <span className="intervention-assessment__association-zero" />
+                  <span
+                    className={`intervention-assessment__association-bar ${item.correlation < 0 ? "is-negative" : ""}`}
+                    style={{
+                      width: `${Math.abs(item.score) * 50}%`,
+                      left: item.score < 0 ? `calc(50% - ${Math.abs(item.score) * 50}%)` : "50%",
+                      background: item.correlation == null ? ASSOCIATION_COLORS.neutral : item.correlation >= 0 ? ASSOCIATION_COLORS.positive : ASSOCIATION_COLORS.negative,
+                    }}
+                  />
+                </span>
+                <span className="intervention-assessment__association-value">
+                  {item.correlation == null ? "不足" : item.correlation > 0 ? `+${item.correlation.toFixed(3)}` : item.correlation.toFixed(3)}
+                </span>
+                <span className="intervention-assessment__association-lag">
+                  {item.best_lag_minutes == null ? "—" : `${item.best_lag_minutes} 分`}
+                </span>
+              </button>
+            ))}
             <div className="intervention-assessment__association-legend">
               <span><i style={{ background: ASSOCIATION_COLORS.positive }} />同向</span>
               <span><i style={{ background: ASSOCIATION_COLORS.negative }} />反向</span>
