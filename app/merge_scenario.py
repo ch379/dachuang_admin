@@ -32,6 +32,15 @@ DETOUR_SCENARIOS = {
 }
 PRESSURE_INTERVALS = 2
 MIN_REFERENCE_SAMPLES = 36
+FLOW_PERCENTILE = 80
+PEAK_FLOW_PERCENTILE = 65
+
+
+def _weekday_peak(times: pd.DatetimeIndex):
+    return (times.dayofweek < 5) & (
+        ((times.hour >= 7) & (times.hour < 9))
+        | ((times.hour >= 16) & (times.hour < 19))
+    )
 
 
 @lru_cache(maxsize=1)
@@ -134,38 +143,39 @@ def _detour_observations(db: Session, version: str, start: datetime, end: dateti
 
 
 def _reference_thresholds(history: pd.DataFrame, window: pd.DatetimeIndex, flow_keys) -> pd.DataFrame:
-    history = history.copy()
-    history["speed"] = history["speed"].where(history["speed"] > 0)
     thresholds = {}
     reference_levels = []
     buckets = [history.index.dayofweek >= 5, history.index.hour]
-    for key in [*flow_keys, "speed"]:
-        groups = history[key].groupby(buckets)
-        same_day_type = groups.quantile(.25 if key == "speed" else .8).where(
-            groups.count() >= MIN_REFERENCE_SAMPLES
-        )
-        hour_groups = history[key].groupby(history.index.hour)
-        same_hour = hour_groups.quantile(.25 if key == "speed" else .8).where(
-            hour_groups.count() >= MIN_REFERENCE_SAMPLES
-        )
-        overall = history[key].quantile(.25 if key == "speed" else .8)
-        lookup = pd.MultiIndex.from_arrays([window.dayofweek >= 5, window.hour])
-        exact_values = same_day_type.reindex(lookup).to_numpy()
-        hour_values = same_hour.reindex(window.hour).to_numpy()
-        values = pd.Series(exact_values, index=window)
-        values = values.fillna(pd.Series(hour_values, index=window)).fillna(overall)
-        thresholds[key] = values
-        reference_levels.append(pd.Series(
-            np.select(
+    lookup = pd.MultiIndex.from_arrays([window.dayofweek >= 5, window.hour])
+    peak = _weekday_peak(window)
+    for index, key in enumerate(flow_keys):
+        counts = history[key].astype(float)
+        groups = counts.groupby(buckets)
+        hour_groups = counts.groupby(history.index.hour)
+        levels = [FLOW_PERCENTILE, PEAK_FLOW_PERCENTILE] if index == 0 and peak.any() else [FLOW_PERCENTILE]
+        for percentile in levels:
+            quantile = percentile / 100
+            same_day_type = groups.quantile(quantile).where(groups.count() >= MIN_REFERENCE_SAMPLES)
+            same_hour = hour_groups.quantile(quantile).where(hour_groups.count() >= MIN_REFERENCE_SAMPLES)
+            exact_values = same_day_type.reindex(lookup).to_numpy()
+            hour_values = same_hour.reindex(window.hour).to_numpy()
+            values = pd.Series(exact_values, index=window).fillna(
+                pd.Series(hour_values, index=window)
+            ).fillna(counts.quantile(quantile))
+            reference = pd.Series(np.select(
                 [pd.notna(exact_values), pd.notna(hour_values)],
                 ["同星期类型同小时", "同小时跨星期类型"],
-                default="历史总体分布",
-            ),
-            index=window,
-        ))
+                default=np.where(values.notna(), "历史总体分布", "无历史参考"),
+            ), index=window)
+            if percentile == FLOW_PERCENTILE:
+                thresholds[key] = values
+                reference_levels.append(reference)
+            else:
+                thresholds[key].loc[peak] = values.loc[peak]
+                reference_levels[-1].loc[peak] = reference.loc[peak]
     result = pd.DataFrame(thresholds, index=window)
     result["reference_level"] = pd.concat(reference_levels, axis=1).apply(
-        lambda row: max(row, key=lambda level: ["同星期类型同小时", "同小时跨星期类型", "历史总体分布"].index(level)),
+        lambda row: max(row, key=lambda level: ["同星期类型同小时", "同小时跨星期类型", "历史总体分布", "无历史参考"].index(level)),
         axis=1,
     )
     return result
@@ -212,8 +222,13 @@ def simulate_kangtian_detour(db: Session, version: str, start: datetime, end: da
     receiver_after = receiver_base.add(proposed.set_axis(arrivals), axis=0)
     receiver_fits = receiver_after.le(receiver_limits).set_axis(departures)
     receiver_has_room = receiver_fits.all(axis=1)
-    eligible = persistent & receiver_ready & receiver_has_room
-    moved = proposed.where(eligible, 0)
+    # During peak hours, try fewer vehicles if the requested batch would exceed a receiver reference.
+    room = np.floor((receiver_limits - receiver_base).min(axis=1, skipna=False))
+    room = room.fillna(0).clip(lower=0).astype(int).set_axis(departures)
+    peak = pd.Series(_weekday_peak(departures), index=departures)
+    fitting = proposed.where(~peak, np.minimum(proposed, room))
+    eligible = persistent & receiver_ready & (receiver_has_room | peak)
+    moved = fitting.where(eligible, 0)
 
     reasons = pd.Series("normal", index=departures)
     reasons.loc[high_flow.loc[departures] & ~persistent] = "short_or_fast"
@@ -241,8 +256,9 @@ def simulate_kangtian_detour(db: Session, version: str, start: datetime, end: da
             ],
             "trial_times": [timestamp.isoformat() for timestamp in moved.index[moved.gt(0)]],
             "evaluation_minutes": PRESSURE_INTERVALS * 5,
-            "flow_percentile": 80,
-            "speed_percentile": 25,
+            "flow_percentile": FLOW_PERCENTILE,
+            "peak_flow_percentile": PEAK_FLOW_PERCENTILE,
+            "peak_intervals": int(peak.sum()),
             "reference_levels": thresholds.loc[departures, "reference_level"].value_counts().to_dict(),
         },
         "summary": {
