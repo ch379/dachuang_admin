@@ -1,89 +1,35 @@
-export function buildInterventionTargets(rows) {
-  if (!rows?.length) return [];
-
-  const riskScore = { critical: 4, high: 3, medium: 2, low: 1 };
-  const sorted = rows
-    .slice()
-    .sort((a, b) => {
-      const scoreDiff = (riskScore[b.risk] || 0) - (riskScore[a.risk] || 0);
-      if (scoreDiff !== 0) return scoreDiff;
-      return (b.avgVehicle || 0) - (a.avgVehicle || 0);
-    });
-
-  const preferred = sorted
-    .filter((item) => (riskScore[item.risk] || 0) >= 2)
-    .slice(0, 4);
-
-  const source = preferred.length ? preferred : sorted.slice(0, 1);
-
-  return source.map((item) => ({
-    ...item,
-    id: `${item.siteName}-${item.direction}`,
-    target: `${item.siteName} ${item.direction}`,
-    reason:
-      item.risk === "critical"
-        ? "拥堵压力较高，建议立即介入处理"
-        : item.risk === "high"
-          ? "交通压力持续上升，建议优先关注该方向"
-          : "交通波动明显，建议纳入预防性干预范围",
-  }));
+export function buildInterventionTargets(flows, evaluations) {
+  return flows.flatMap((flow) => {
+    const evaluation = evaluations.find(({ siteName, direction }) =>
+      siteName === flow.site_name && direction === flow.direction
+    );
+    const detourReady = evaluation?.result?.decision?.eligible_intervals > 0;
+    if (flow.level !== "high" && !detourReady) return [];
+    return [{
+      id: `${flow.site_name}|${flow.direction}`,
+      siteName: flow.site_name,
+      direction: flow.direction,
+      average: flow.average_count,
+      threshold: flow.high_threshold,
+      highFlow: flow.level === "high",
+      evaluation,
+    }];
+  }).sort((first, second) =>
+    Number(second.highFlow) - Number(first.highFlow)
+    || (second.average - second.threshold) - (first.average - first.threshold)
+  );
 }
 
-function signalExtensionSeconds(target, index) {
-  if (target.risk === "critical") return 18;
-  if (target.risk === "high") return index === 0 ? 14 : 10;
-  return 6;
-}
-
-function diversionRatio(target) {
-  if (target.risk === "critical") return 20;
-  if (target.risk === "high") return 14;
-  return 8;
-}
-
-export function buildInterventions(targets) {
-  if (!targets?.length) {
-    return { agencyActions: [], userMessages: [] };
-  }
-
-  const agencyActions = targets.slice(0, 3).map((target, index) => {
-    const extensionSeconds = signalExtensionSeconds(target, index);
-    const diversion = diversionRatio(target);
-    const vehicleBase = Math.max(1, target.avgVehicle || 0);
-    const speedBase = Number(target.avgSpeed || 0).toFixed(1);
-
-    return {
-      id: `${target.id}-agency-${index}`,
-      target: target.target,
-      reason:
-        index === 0
-          ? `该方向平均车流约 ${vehicleBase} 辆，建议将 ${target.direction} 方向绿灯临时增加 ${extensionSeconds} 秒，并同步压缩次方向 ${Math.max(4, Math.round(extensionSeconds * 0.6))} 秒。`
-          : index === 1
-            ? `该方向平均车速约 ${speedBase} km/h，建议启动周边路口联动分流，可试算将 ${diversion}% 车流分配到候选方向。`
-            : `建议安排 1 组交警在 ${target.direction} 进口道现场疏导，连续 ${15 + index * 5} 分钟优先保障直行通行。`,
-      actionLabel: "标记建议",
-    };
-  });
-
-  const userMessages = targets.slice(0, 3).map((target, index) => {
-    const vehicleBase = Math.max(1, target.avgVehicle || 0);
-
-    return {
-      id: `${target.id}-user-${index}`,
-      target: target.target,
-      siteName: target.siteName,
-      direction: target.direction,
-      message:
-        index === 0
-          ? `${target.siteName}${target.direction}方向预计持续拥堵，当前预计车流约 ${vehicleBase} 辆，建议提前 10 至 15 分钟出发。`
-          : index === 1
-            ? `${target.siteName}${target.direction}方向通行压力较高，建议改走周边平行道路，避开当前路口。`
-            : `${target.siteName}${target.direction}方向车速下降明显，如非必要请暂缓进入该路段并优先选择公共出行。`,
-      actionLabel: "推送",
-    };
-  });
-
-  return { agencyActions, userMessages };
+export function buildInterventionAdvice(target) {
+  const { highFlow, average, siteName, direction } = target;
+  return {
+    signal: highFlow
+      ? "核查该方向的排队长度、现行信号配时和相邻进口余量，再评估是否调整信号。"
+      : "该时段平均车流低于高流量分级，先观察信号运行。",
+    message: highFlow
+      ? `所选历史时段内，${siteName}${direction}平均车流为 ${average.toFixed(1)} 辆/5分钟，达到该方向的高流量分级。相似时段出行请留意现场路况。`
+      : null,
+  };
 }
 
 export function buildRiskReasons(summary, predictionStats) {

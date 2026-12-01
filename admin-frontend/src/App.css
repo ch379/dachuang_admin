@@ -108,6 +108,22 @@ select option { color: #dcebf5; background: #0d1c2c; }
 .focus-chip.is-active { background: rgba(26,74,100,.74); border-color: rgba(114,231,255,.3); box-shadow: inset 0 0 0 1px rgba(114,231,255,.08), 0 8px 18px rgba(0,0,0,.14); }
 .focus-chip strong { font-size: 11px; font-weight: 600; }
 .focus-chip span { color: var(--muted); font-size: 10px; white-space: nowrap; }
+.intervention-target-picker { display: grid; gap: 6px; color: var(--text); font-size: 12px; }
+.intervention-target-picker > span { display: flex; justify-content: space-between; align-items: baseline; }
+.intervention-target-picker small { color: var(--muted); }
+.intervention-target-picker select { min-width: 0; width: 100%; padding: 7px 6px; color: var(--text); background: #102637; border: 1px solid #385469; border-radius: 5px; color-scheme: dark; font-size: 12px; }
+.intervention-evidence { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 12px; }
+.intervention-evidence div { display: grid; gap: 3px; padding: 8px; background: rgba(114,231,255,.06); border-radius: 5px; }
+.intervention-evidence :is(span, small) { color: var(--muted); font-size: 10px; }
+.intervention-evidence strong { color: #e4f7ff; font-size: 18px; font-variant-numeric: tabular-nums; }
+.intervention-strategies { display: grid; gap: 7px; }
+.intervention-strategies article { padding: 9px 10px; border: 1px solid rgba(116,198,255,.12); border-radius: 6px; background: rgba(8,24,41,.44); }
+.intervention-strategies h3 { margin: 0; color: #91e3e9; font-size: 12px; }
+.intervention-strategies p { margin: 4px 0 0; color: #d1e4ef; font-size: 12px; line-height: 1.5; }
+.intervention-strategies .intervention-message-scope { color: var(--muted); font-size: 10px; }
+.intervention-strategies button { margin-top: 7px; }
+.intervention-strategies button:disabled { cursor: default; opacity: .66; }
+.intervention-strategies [role="alert"] { color: #ffadab; }
 .intervention-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
 .intervention-section { min-width: 0; }
 .intervention-list--framed { padding: 10px 12px; background: rgba(8,24,41,.44); border: 1px solid rgba(116,198,255,.08); border-radius: 9px; }

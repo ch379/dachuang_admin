@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import InterventionPanel from "./InterventionPanel";
+import useDetourEvaluations from "./useDetourEvaluations";
 import InterventionAssessment from "./InterventionAssessment";
 import KangtianDetour from "./KangtianDetour";
 import DetourRecommendations from "./DetourRecommendations";
@@ -32,7 +34,6 @@ import {
   fetchPredictionMeta,
   fetchPredictionOptions,
   fetchPublicConfig,
-  postUserAlert,
   fetchTraffic,
 } from "./api/client";
 import {
@@ -43,7 +44,6 @@ import {
   axisDomain,
   buildDirectionPie,
   buildHistorySeries,
-  buildMonitorRows,
   buildPredictionStats,
   buildSiteStats,
   formatRange,
@@ -55,13 +55,13 @@ import {
 } from "./adminHelpers";
 import {
   buildInterventionTargets,
-  buildInterventions,
   buildRiskReasons,
 } from "./adminModel";
 import "./App.css";
 import { FLOW_COLORS, flowDescription } from "./trafficMap";
 
 const MAP_DEFAULT = { center: [106.506145, 29.639573], zoom: 16.7 };
+const EMPTY_FLOWS = [];
 const DEFAULT_START = "2025-09-02T00:00";
 const DEFAULT_END = "2025-09-02T01:00";
 const HOUR_OPTIONS = Array.from({ length: 24 }, (_, index) => `${index}`.padStart(2, "0"));
@@ -268,7 +268,7 @@ function App() {
   const [amapKey, setAmapKey] = useState("");
   const [intersections, setIntersections] = useState([]);
   const [routes, setRoutes] = useState([]);
-  const [directionFlows, setDirectionFlows] = useState([]);
+  const [loadedFlows, setLoadedFlows] = useState(null);
   const [mapReady, setMapReady] = useState(false);
   const [predictionOptions, setPredictionOptions] = useState([]);
   const [predictionMeta, setPredictionMeta] = useState(null);
@@ -276,6 +276,10 @@ function App() {
   const [startInput, setStartInput] = useState("");
   const [endInput, setEndInput] = useState("");
   const [appliedRange, setAppliedRange] = useState({ start: "", end: "" });
+  const { evaluations, loading: detourLoading } = useDetourEvaluations(appliedRange);
+  const flowStatus = !appliedRange.start ? "idle"
+    : loadedFlows?.range !== appliedRange ? "loading" : loadedFlows.status;
+  const directionFlows = loadedFlows?.range === appliedRange ? loadedFlows.rows : EMPTY_FLOWS;
   const [timeOpen, setTimeOpen] = useState(false);
   const [activeTimeField, setActiveTimeField] = useState("start");
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -291,7 +295,6 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [compareLoading, setCompareLoading] = useState(false);
   const [error, setError] = useState("");
-  const [executedActions, setExecutedActions] = useState({});
   const [selectedInterventionTargetId, setSelectedInterventionTargetId] = useState("");
   const [showInterventionAssessment, setShowInterventionAssessment] = useState(false);
   const [showDetour, setShowDetour] = useState(false);
@@ -370,6 +373,20 @@ function App() {
   }, [predictionOptions]);
 
   useEffect(() => {
+    if (!appliedRange.start || !appliedRange.end) return undefined;
+    let canceled = false;
+    fetchDirectionFlows({
+      start_time: toApiTime(appliedRange.start),
+      end_time: toApiTime(appliedRange.end),
+    }).then((rows) => {
+      if (!canceled) setLoadedFlows({ range: appliedRange, rows, status: "ready" });
+    }).catch(() => {
+      if (!canceled) setLoadedFlows({ range: appliedRange, rows: EMPTY_FLOWS, status: "error" });
+    });
+    return () => { canceled = true; };
+  }, [appliedRange]);
+
+  useEffect(() => {
     if (!appliedRange.start || !appliedRange.end || !selectedSite || !selectedDirection) return;
 
     async function loadMainData() {
@@ -378,7 +395,7 @@ function App() {
       setLoading(true);
       setError("");
       try {
-        const [trafficData, predictionData, flowData] = await Promise.all([
+        const [trafficData, predictionData] = await Promise.all([
           fetchTraffic({
             start_time: toApiTime(appliedRange.start),
             end_time: toApiTime(appliedRange.end),
@@ -389,14 +406,9 @@ function App() {
             road_name: selectedSite,
             direction: selectedDirection,
           }),
-          fetchDirectionFlows({
-            start_time: toApiTime(appliedRange.start),
-            end_time: toApiTime(appliedRange.end),
-          }),
         ]);
         if (requestId !== mainRequestRef.current) return;
         setTrafficRows(trafficData || []);
-        setDirectionFlows(flowData || []);
         setPredictionRows(predictionData || []);
         setLoadedPredictionContext({
           end: appliedRange.end,
@@ -470,11 +482,9 @@ function App() {
     () => buildSiteStats(trafficRows, predictionOptions, siteDirections).slice(0, 4),
     [trafficRows, predictionOptions, siteDirections]
   );
-  const monitorRows = useMemo(() => buildMonitorRows(trafficRows), [trafficRows]);
-  const interventionTargets = useMemo(() => buildInterventionTargets(monitorRows), [monitorRows]);
-  const selectedInterventionTarget = useMemo(
-    () => interventionTargets.find((item) => item.id === selectedInterventionTargetId) || null,
-    [interventionTargets, selectedInterventionTargetId]
+  const interventionTargets = useMemo(
+    () => buildInterventionTargets(directionFlows, evaluations),
+    [directionFlows, evaluations]
   );
   const selectedSummary = useMemo(
     () => siteStats.find((item) => item.siteName === selectedSite) || siteStats[0],
@@ -493,11 +503,6 @@ function App() {
     );
     return mergePredictionSeries(historyRows, predictionRows);
   }, [trafficRows, predictionRows, loadedPredictionContext]);
-  const interventions = useMemo(
-    () => buildInterventions(selectedInterventionTarget ? [selectedInterventionTarget] : []),
-    [selectedInterventionTarget]
-  );
-  const activeInterventionTargetId = selectedInterventionTargetId;
   const reasons = useMemo(
     () => buildRiskReasons(selectedSummary, predictionStats),
     [selectedSummary, predictionStats]
@@ -519,7 +524,6 @@ function App() {
     [trafficRows, loadedPredictionContext]
   );
   useEffect(() => {
-    setExecutedActions({});
     setSelectedInterventionTargetId("");
   }, [appliedRange.start, appliedRange.end]);
 
@@ -798,31 +802,6 @@ function App() {
     setTimeOpen(false);
   }
 
-  function runAction(action) {
-    if (!action.message) {
-      setExecutedActions((prev) => ({ ...prev, [action.id]: "已标记" }));
-      return;
-    }
-    setExecutedActions((prev) => ({ ...prev, [action.id]: "执行中" }));
-    window.setTimeout(async () => {
-      try {
-        await postUserAlert({
-          title: `${action.siteName || selectedSite || "当前路口"}出行提醒`,
-          message: action.message,
-          site_name: action.siteName || selectedSite || null,
-          direction: action.direction || selectedDirection || null,
-          start_time: appliedRange.start ? toApiTime(appliedRange.start) : null,
-          end_time: appliedRange.end ? toApiTime(appliedRange.end) : null,
-          action_label: action.actionLabel || "推送",
-        });
-        setExecutedActions((prev) => ({ ...prev, [action.id]: "已推送" }));
-      } catch (runError) {
-        setExecutedActions((prev) => ({ ...prev, [action.id]: "失败" }));
-        setError(`消息下发失败：${runError.message}`);
-      }
-    }, 800);
-  }
-
   function focusInterventionTarget(target) {
     if (!target?.siteName || !target?.direction) return;
     setSelectedInterventionTargetId(target.id);
@@ -1063,86 +1042,19 @@ function App() {
       <section className="main-grid">
         <aside className="side-panel side-panel--intervention">
           <div className="panel-frame">
-            <div className="panel-head">
-              <h2>干预建议</h2>
-            </div>
-            <div className="intervention-focus">
-              <div className="intervention-focus__head">
-                <strong>重点干预对象</strong>
-                <span>当前时间段内交通压力较大的路口及其方向</span>
-              </div>
-              {interventionTargets.length ? (
-                <div className="intervention-focus__list">
-                  {interventionTargets.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className={`focus-chip ${activeInterventionTargetId === item.id ? "is-active" : ""}`}
-                      onClick={() => focusInterventionTarget(item)}
-                    >
-                      <strong>{item.siteName}</strong>
-                      <span>{item.direction}</span>
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <div className="empty-card">当前时段暂无明显干预对象</div>
-              )}
-            </div>
-
-            {selectedInterventionTarget ? (
-              <div className="intervention-grid">
-                <div className="intervention-section">
-                  <div className="intervention-list intervention-list--framed">
-                    <div className="intervention-list__title">面向交通管理部门</div>
-                    {interventions.agencyActions.length ? (
-                      interventions.agencyActions.map((item) => (
-                        <article key={item.id} className="action-row">
-                          <div className="action-row__content">
-                            <i className="action-row__dot" />
-                            <div className="action-row__copy">
-                              <p>{item.reason}</p>
-                            </div>
-                          </div>
-                          <div className="action-row__side">
-                            <button type="button" onClick={() => runAction(item)}>
-                              {executedActions[item.id] || item.actionLabel || "执行"}
-                            </button>
-                          </div>
-                        </article>
-                      ))
-                    ) : (
-                      <div className="empty-card">当前时段暂无管理部门干预建议</div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="intervention-section">
-                  <div className="intervention-list intervention-list--framed">
-                    <div className="intervention-list__title">面向用户推送</div>
-                    {interventions.userMessages.length ? (
-                      interventions.userMessages.map((item) => (
-                        <article key={item.id} className="action-row action-row--message">
-                          <div className="action-row__content">
-                            <i className="action-row__dot" />
-                            <div className="action-row__copy">
-                              <p>{item.message}</p>
-                            </div>
-                          </div>
-                          <div className="action-row__side">
-                            <button type="button" onClick={() => runAction(item)}>
-                              {executedActions[item.id] || item.actionLabel || "推送"}
-                            </button>
-                          </div>
-                        </article>
-                      ))
-                    ) : (
-                      <div className="empty-card">当前时段暂无可推送的用户消息</div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ) : null}
+            <InterventionPanel
+              key={`${appliedRange.start}|${appliedRange.end}`}
+              range={appliedRange}
+              targets={interventionTargets}
+              selectedId={selectedInterventionTargetId}
+              onSelect={focusInterventionTarget}
+              flowStatus={flowStatus}
+              detourLoading={detourLoading}
+              onOpenDetour={(key) => {
+                setShowDetour(true);
+                setSelectedDetourKey(key);
+              }}
+            />
 
             <section className="merge-scenario" aria-labelledby="diversion-title">
               <div className="panel-head">
@@ -1157,8 +1069,8 @@ function App() {
                 <div className="detour">
                   <div className="detour-selection">
                     <DetourRecommendations
-                      start={appliedRange.start}
-                      end={appliedRange.end}
+                      evaluations={evaluations}
+                      loading={detourLoading}
                       selectedKey={selectedDetourKey}
                       onSelect={setSelectedDetourKey}
                     />
