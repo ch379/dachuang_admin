@@ -8,6 +8,7 @@ import numpy as np
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
+from app.cache import ttl_cache
 from app.service import list_versioned_prediction_options
 from ml.dataset import DEFAULT_SPLIT
 
@@ -181,6 +182,65 @@ def _reference_thresholds(history: pd.DataFrame, window: pd.DatetimeIndex, flow_
     return result
 
 
+@ttl_cache(seconds=300, maxsize=64)
+def _detour_thresholds(bind, version: str, route: str, cutoff: datetime,
+                       first: datetime, last: datetime) -> pd.DataFrame:
+    scenario = DETOUR_SCENARIOS[route]
+    _, _, source_key, _, receivers = scenario
+    with Session(bind=bind) as db:
+        history = _detour_observations(db, version, datetime(1970, 1, 1), cutoff, scenario)
+    window = pd.date_range(first, last, freq=STEP)
+    return _reference_thresholds(history, window, [source_key, *receivers])
+
+
+def _regional_detour_assessment(baseline, after, thresholds, source_key, receivers, moved, arrival_minutes, reasons):
+    trial_departures = moved.index[moved.gt(0)]
+    trial_arrivals = trial_departures + timedelta(minutes=arrival_minutes)
+    source_reference = thresholds.loc[trial_departures, source_key]
+    excess_before = (baseline.loc[trial_departures, source_key] - source_reference).clip(lower=0)
+    excess_after = (after.loc[trial_departures, source_key] - source_reference).clip(lower=0)
+    relief = float((excess_before - excess_after).sum())
+    receiving_points = []
+    for key in receivers if len(trial_arrivals) else ():
+        headroom = thresholds.loc[trial_arrivals, key] - after.loc[trial_arrivals, key]
+        tightest = headroom.idxmin()
+        receiving_points.append({
+            "key": key,
+            "timestamp": tightest.isoformat(),
+            "before": int(baseline.at[tightest, key]),
+            "after": int(after.at[tightest, key]),
+            "reference": float(thresholds.at[tightest, key]),
+            "headroom": float(headroom.at[tightest]),
+        })
+
+    if relief > 0 and all(point["headroom"] >= 0 for point in receiving_points):
+        recommendation = "trial"
+    elif reasons.eq("missing_evidence").any():
+        recommendation = "insufficient"
+    else:
+        recommendation = "keep"
+
+    return {
+        "recommendation": recommendation,
+        "source_key": source_key,
+        "source_reduction": int(moved.sum()),
+        "source_excess_before": round(float(excess_before.sum()), 2),
+        "source_excess_after": round(float(excess_after.sum()), 2),
+        "arrival_minutes": arrival_minutes,
+        "arrival_times": [timestamp.isoformat() for timestamp in trial_arrivals],
+        "pressure_intervals": [
+            {
+                "departure": departure.isoformat(),
+                "arrival": arrival.isoformat(),
+                "vehicles": int(moved.at[departure]),
+                "reduction": round(float(excess_before.at[departure] - excess_after.at[departure]), 4),
+            }
+            for departure, arrival in zip(trial_departures, trial_arrivals)
+        ],
+        "receiving_points": receiving_points,
+    }
+
+
 def simulate_kangtian_detour(db: Session, version: str, start: datetime, end: datetime,
                             vehicles: int, arrival_minutes: int, route: str = "kangtian-eastbound") -> dict:
     if route not in DETOUR_SCENARIOS:
@@ -206,8 +266,7 @@ def simulate_kangtian_detour(db: Session, version: str, start: datetime, end: da
         raise ValueError("所选时段或顺延时段缺少完整观测，请缩短时段或调整到达时间。")
 
     cutoff = min(DEFAULT_SPLIT.train_end, first.normalize() - STEP)
-    history = _detour_observations(db, version, datetime(1970, 1, 1), cutoff, scenario)
-    thresholds = _reference_thresholds(history, pressure_window.union(window), flow_keys)
+    thresholds = _detour_thresholds(db.get_bind(), version, route, cutoff, pressure_window[0], window[-1])
     upstream = observed.reindex(pressure_window)
     source_limits = thresholds.reindex(pressure_window)
     evidence = upstream[source_key].notna() & source_limits[source_key].notna()
@@ -246,6 +305,9 @@ def simulate_kangtian_detour(db: Session, version: str, start: datetime, end: da
         "requested": int(len(departures) * vehicles),
         "start": window[0].isoformat(),
         "end": (window[-1] + STEP).isoformat(),
+        "regional_assessment": _regional_detour_assessment(
+            baseline, after, thresholds, source_key, receivers, moved, arrival_minutes, reasons
+        ),
         "decision": {
             "eligible_intervals": int(moved.gt(0).sum()),
             "total_intervals": len(departures),

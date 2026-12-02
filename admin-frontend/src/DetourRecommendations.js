@@ -1,3 +1,5 @@
+import { regionalDetourLabel } from "./RegionalDetourAssessment";
+
 export default function DetourRecommendations({ evaluations, loading, onSelect, selectedKey }) {
   const error = evaluations.some(({ result }) => !result);
   const recommended = evaluations.filter(({ result }) => result?.decision?.eligible_intervals > 0);
@@ -20,7 +22,9 @@ export default function DetourRecommendations({ evaluations, loading, onSelect, 
           type="button"
           onClick={() => onSelect(key)}
         >
-          <span className="detour-recommendation-card__eyebrow">建议执行 · {result.decision.eligible_intervals} 个 5 分钟区间</span>
+          <span className="detour-recommendation-card__eyebrow">
+            {regionalDetourLabel(result.regional_assessment) || "通过筛查"} · {result.decision.eligible_intervals} 个 5 分钟区间
+          </span>
           <strong>{title}</strong>
           <span>试算改道 {result.moved} 辆，点击查看路线和车流影响</span>
         </button>

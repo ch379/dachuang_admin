@@ -1,0 +1,28 @@
+.regional-detour { display: grid; gap: 8px; margin-top: 8px; padding: 10px; border: 1px solid #2e4b5f; border-radius: 7px; background: #0c2231; }
+.regional-detour[data-recommendation="trial"] { border-color: #32685f; }
+.regional-detour__header { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; justify-content: space-between; }
+.regional-detour__header h3 { margin: 0; color: #d9edf8; font-size: 12px; }
+.regional-detour__header strong { color: #f0cb86; font-size: 11px; }
+.regional-detour[data-recommendation="trial"] .regional-detour__header strong { color: #91e2c7; }
+.regional-detour__source { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 8px; padding: 8px; border-radius: 5px; background: #132e3d; }
+.regional-detour__source div, .regional-detour__flow div { display: grid; gap: 2px; }
+.regional-detour__source b, .regional-detour__flow b { color: #e1eef8; font-size: 11px; }
+.regional-detour__source strong { color: #91e2c7; font-size: 20px; font-variant-numeric: tabular-nums; }
+.regional-detour__flow { display: flex; align-items: center; gap: 8px; padding: 0 8px; }
+.regional-detour .regional-detour__flow > span { color: #91e2c7; font-size: 20px; }
+.regional-detour .regional-detour__receivers, .regional-detour .regional-detour__times { display: grid; gap: 6px; margin: 0; padding-left: 0; list-style: none; }
+.regional-detour__receivers li { display: grid; min-width: 0; gap: 5px; border: 1px solid #254150; border-radius: 5px; padding: 7px; }
+.regional-detour__point, .regional-detour__counts { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
+.regional-detour__counts { font-variant-numeric: tabular-nums; }
+.regional-detour__counts b { color: #ffca80; }
+.regional-detour__track { position: relative; height: 7px; border-radius: 2px; background: #223f52; }
+.regional-detour__track span { position: absolute; inset-block: 0; }
+.regional-detour__observed { left: 0; background: #6eb7dc; border-radius: 2px 0 0 2px; }
+.regional-detour__added { background: #f1b86b; }
+.regional-detour__track i { position: absolute; top: -2px; width: 2px; height: 11px; transform: translateX(-1px); background: #e5edf4; }
+.regional-detour :is(span, small, li) { color: #b1cadb; font-size: 11px; }
+.regional-detour__receivers strong { color: #e1eef8; }
+.regional-detour__receivers .regional-detour__margin { color: #91e2c7; font-size: 11px; }
+.regional-detour__receivers .regional-detour__margin[data-tight="true"] { color: #ffca80; }
+.regional-detour p { margin: 0; }
+.regional-detour .regional-detour__note { color: #9bb6c8; font-size: 10px; line-height: 1.55; }

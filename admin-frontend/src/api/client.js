@@ -89,9 +89,18 @@ export async function fetchMergeScenario(params, signal) {
   return data;
 }
 
+export async function fetchMergeInterventions(params, signal) {
+  const { data } = await api.get("/api/merge-interventions", { params, signal });
+  return data;
+}
+
 export async function fetchInterventionAssessment(params, signal) {
   const { data } = await api.get("/api/intervention-assessment", { params, signal });
   return data;
+}
+
+export function fetchHistoricalAssociations() {
+  return getCached("/api/intervention-assessment/associations");
 }
 
 export async function fetchKangtianDetour(params, signal) {

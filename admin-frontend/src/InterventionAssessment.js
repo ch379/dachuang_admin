@@ -19,8 +19,7 @@ function shortTime(value) {
   return value ? value.slice(11, 16) : "";
 }
 
-export default function InterventionAssessment({ start, end }) {
-  const [target, setTarget] = useState("stream:S01");
+export default function InterventionAssessment({ start, end, target, onSelectTarget }) {
   const [assessment, setAssessment] = useState(null);
   const [error, setError] = useState("");
 
@@ -98,7 +97,7 @@ export default function InterventionAssessment({ start, end }) {
                 key={item.value}
                 type="button"
                 aria-pressed={item.value === target}
-                onClick={() => setTarget(item.value)}
+                onClick={() => onSelectTarget(item.value)}
               >
                 <span className="intervention-assessment__association-name">
                   <strong>{item.chartLabel}</strong>

@@ -481,25 +481,34 @@ def get_versioned_data_range(version: str) -> DataTimeRange:
     return DataTimeRange(min_timestamp=row[0], max_timestamp=row[1])
 
 
+@ttl_cache(seconds=300, maxsize=8)
+def _versioned_flow_quantiles(version: str) -> pd.DataFrame:
+    with SessionLocal() as db:
+        rows = db.execute(text(
+            "SELECT site_name, direction, flow_5min FROM traffic_approach_observation "
+            "WHERE dataset_version=:v AND data_valid_flag=1"
+        ), {"v": version}).all()
+    frame = pd.DataFrame(rows, columns=["site_name", "direction", "flow_5min"])
+    return frame.groupby(["site_name", "direction"])["flow_5min"].quantile([0.5, 0.8]).unstack()
+
+
 def get_versioned_direction_flows(version: str, start_time: str, end_time: str) -> List[DirectionFlow]:
     require_dataset_version(version)
     start, end = normalize_ts(start_time), normalize_ts(end_time)
     if start is None or end is None or start >= end:
         raise ValueError("start_time must be earlier than end_time")
     with SessionLocal() as db:
-        rows = db.execute(text(
-            "SELECT site_name, direction, timestamp, flow_5min FROM traffic_approach_observation "
-            "WHERE dataset_version=:v AND data_valid_flag=1"
-        ), {"v": version}).mappings().all()
-    if not rows:
+        averages = db.execute(text(
+            "SELECT site_name, direction, AVG(flow_5min) FROM traffic_approach_observation "
+            "WHERE dataset_version=:v AND data_valid_flag=1 AND timestamp>=:start AND timestamp<:end "
+            "GROUP BY site_name, direction ORDER BY site_name, direction"
+        ), {"v": version, "start": start.isoformat(sep=" "), "end": end.isoformat(sep=" ")}).all()
+    if not averages:
         return []
-    frame = pd.DataFrame(rows)
-    quantiles = frame.groupby(["site_name", "direction"])["flow_5min"].quantile([0.5, 0.8]).unstack()
-    selected = frame[(frame["timestamp"] >= start.isoformat(sep=" ")) & (frame["timestamp"] < end.isoformat(sep=" "))]
-    averages = selected.groupby(["site_name", "direction"])["flow_5min"].mean()
+    quantiles = _versioned_flow_quantiles(version)
     result = []
-    for (site, direction), count in averages.items():
-        if (site, direction) not in quantiles.index:
+    for site, direction, count in averages:
+        if count is None or (site, direction) not in quantiles.index:
             continue
         medium, high = float(quantiles.loc[(site, direction), 0.5]), float(quantiles.loc[(site, direction), 0.8])
         level = "high" if count >= high and count > 0 else "medium" if count >= medium and count > 0 else "low"

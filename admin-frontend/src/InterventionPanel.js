@@ -1,15 +1,21 @@
 import { useRef, useState } from "react";
 import { postUserAlert } from "./api/client";
 import { toApiTime } from "./adminHelpers";
-import { buildInterventionAdvice } from "./adminModel";
+import { buildInterventionAdvice, buildInterventionPlan } from "./adminModel";
+import { regionalDetourLabel } from "./RegionalDetourAssessment";
+import MergeInterventionComparison from "./MergeInterventionComparison";
+import InterventionObservation from "./InterventionObservation";
 
 export default function InterventionPanel({
-  range, targets, selectedId, onSelect, flowStatus, detourLoading, onOpenDetour,
+  range, targets, selectedId, onSelect, flowStatus, detourLoading, onOpenDetour, onOpenObservation,
 }) {
   const [alerts, setAlerts] = useState({});
+  const [signalOption, setSignalOption] = useState("");
+  const comparisonRef = useRef(null);
   const pending = useRef(new Set());
   const target = targets.find(({ id }) => id === selectedId) || targets[0];
   const advice = target && buildInterventionAdvice(target);
+  const plan = target && buildInterventionPlan(target);
   const evaluation = target?.evaluation;
   const eligible = evaluation?.result?.decision?.eligible_intervals || 0;
 
@@ -39,6 +45,9 @@ export default function InterventionPanel({
   return (
     <section aria-labelledby="intervention-title">
       <div className="panel-head"><h2 id="intervention-title">干预建议</h2></div>
+      <div className="intervention-strategies" ref={comparisonRef}>
+        <MergeInterventionComparison range={range} signalOption={signalOption} />
+      </div>
       {!target ? (
         <div className="empty-card" role="status">
           {{
@@ -68,18 +77,57 @@ export default function InterventionPanel({
             </div>
           </div>
           <div className="intervention-strategies">
+            <article className="intervention-plan" data-plan={plan.key}>
+              <div className="intervention-plan__top">
+                <div><h3>{plan.title}</h3><strong>{plan.action}</strong></div>
+                <span>{plan.confidence}</span>
+              </div>
+              <p>{plan.reason}</p>
+              {plan.key === "detour" && evaluation?.result && (
+                <button type="button" className="intervention-assessment__button"
+                  onClick={() => onOpenDetour(evaluation.key)}>查看首选方案</button>
+              )}
+            </article>
             <article>
               <h3>改道试算</h3>
+              {regionalDetourLabel(evaluation?.result?.regional_assessment) && (
+                <strong>{regionalDetourLabel(evaluation.result.regional_assessment)}</strong>
+              )}
               <p>{detourLoading ? "正在检查接收方向的车流余量…" : eligible
                 ? `${evaluation.title}。有 ${eligible} 个区间通过筛查，试算绕行 ${evaluation.result.moved} 辆。`
                 : evaluation?.result ? "所选时段未筛出可建议的绕行区间。"
                   : evaluation ? "该方向的试算暂时无法读取。" : "该方向暂无已接入的绕行试算。"}</p>
-              {eligible > 0 && <button type="button" className="intervention-assessment__button"
+              {evaluation?.result && <button type="button" className="intervention-assessment__button"
                 onClick={() => onOpenDetour(evaluation.key)}>查看路线和车流变化</button>}
             </article>
+            <InterventionObservation siteName={target.siteName} direction={target.direction}
+              onOpenObservation={onOpenObservation} />
             <article>
               <h3>信号灯复核</h3>
               <p>{advice.signal}</p>
+              <p className="intervention-message-scope">以下按钮查看恒福路北向南的合流区情景试算。</p>
+              <div className="intervention-signal-options">
+                {["green", "red"].map((phase) => (
+                  <button key={phase} type="button" className="intervention-assessment__button"
+                    aria-pressed={signalOption === phase}
+                    onClick={() => {
+                      setSignalOption(phase);
+                      comparisonRef.current?.scrollIntoView({ block: "start" });
+                    }}>
+                    {phase === "green" ? "试算延长绿灯" : "试算延长红灯"}
+                  </button>
+                ))}
+              </div>
+              {signalOption && (
+                <div className="intervention-plan__signal" role="status">
+                  <strong>恒福路交叉口 · 北向南</strong>
+                  <span>{signalOption === "green"
+                    ? "在合流区综合方案查看单项得分，按提前 5 分钟放行估算。"
+                    : "在合流区综合方案查看单项得分，按晚 5 分钟放行估算，并计入入口滞留。"}</span>
+                  <small>情景试算。现场配时需结合相位、周期和排队数据核验。</small>
+                </div>
+              )}
+
             </article>
             <article>
               <h3>车主提醒</h3>

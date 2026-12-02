@@ -297,6 +297,8 @@ function App() {
   const [error, setError] = useState("");
   const [selectedInterventionTargetId, setSelectedInterventionTargetId] = useState("");
   const [showInterventionAssessment, setShowInterventionAssessment] = useState(false);
+  const [observationTarget, setObservationTarget] = useState("stream:S01");
+  const observationSectionRef = useRef(null);
   const [showDetour, setShowDetour] = useState(false);
   const [selectedDetourKey, setSelectedDetourKey] = useState("");
   const [detourOrigin, detourDestination] = selectedDetourKey.split("-");
@@ -387,6 +389,22 @@ function App() {
   }, [appliedRange]);
 
   useEffect(() => {
+    if (!appliedRange.start || !appliedRange.end) return undefined;
+    let canceled = false;
+    setTrafficRows([]);
+    fetchTraffic({
+      start_time: toApiTime(appliedRange.start),
+      end_time: toApiTime(appliedRange.end),
+      limit: 5000,
+    }).then((rows) => {
+      if (!canceled) setTrafficRows(rows || []);
+    }).catch((trafficError) => {
+      if (!canceled) setError(trafficError.message);
+    });
+    return () => { canceled = true; };
+  }, [appliedRange]);
+
+  useEffect(() => {
     if (!appliedRange.start || !appliedRange.end || !selectedSite || !selectedDirection) return;
 
     async function loadMainData() {
@@ -395,20 +413,12 @@ function App() {
       setLoading(true);
       setError("");
       try {
-        const [trafficData, predictionData] = await Promise.all([
-          fetchTraffic({
-            start_time: toApiTime(appliedRange.start),
-            end_time: toApiTime(appliedRange.end),
-            limit: 5000,
-          }),
-          fetchPrediction({
-            time_range: toApiTime(appliedRange.end),
-            road_name: selectedSite,
-            direction: selectedDirection,
-          }),
-        ]);
+        const predictionData = await fetchPrediction({
+          time_range: toApiTime(appliedRange.end),
+          road_name: selectedSite,
+          direction: selectedDirection,
+        });
         if (requestId !== mainRequestRef.current) return;
-        setTrafficRows(trafficData || []);
         setPredictionRows(predictionData || []);
         setLoadedPredictionContext({
           end: appliedRange.end,
@@ -430,6 +440,14 @@ function App() {
 
   useEffect(() => {
     if (!appliedRange.end || !selectedSite || !selectedDirection) return;
+    if (loadedPredictionContext.end !== appliedRange.end
+      || loadedPredictionContext.site !== selectedSite
+      || loadedPredictionContext.direction !== selectedDirection) {
+      compareRequestRef.current += 1;
+      setPredictionCompare(null);
+      setCompareLoading(false);
+      return;
+    }
 
     async function loadCompareData() {
       const requestId = compareRequestRef.current + 1;
@@ -455,7 +473,7 @@ function App() {
     }
 
     loadCompareData();
-  }, [appliedRange.end, selectedSite, selectedDirection]);
+  }, [appliedRange.end, selectedSite, selectedDirection, loadedPredictionContext]);
 
   useEffect(() => {
     if (!popupOpen || !selectedSite || !selectedDirection || !appliedRange.start || !appliedRange.end) return;
@@ -1050,6 +1068,11 @@ function App() {
               onSelect={focusInterventionTarget}
               flowStatus={flowStatus}
               detourLoading={detourLoading}
+              onOpenObservation={(target) => {
+                setObservationTarget(target);
+                setShowInterventionAssessment(true);
+                observationSectionRef.current?.scrollIntoView({ block: "start" });
+              }}
               onOpenDetour={(key) => {
                 setShowDetour(true);
                 setSelectedDetourKey(key);
@@ -1104,7 +1127,8 @@ function App() {
                       )}
                       {detourOption.simulation && appliedRange.start && appliedRange.end
                         ? <KangtianDetour key={`${detourOption.simulation}|${appliedRange.start}|${appliedRange.end}`} route={detourOption.simulation}
-                            start={appliedRange.start} end={appliedRange.end} />
+                            start={appliedRange.start} end={appliedRange.end}
+                            initialResult={evaluations.find(({ route }) => route === detourOption.simulation)?.result} />
                         : <div className="detour-decision">
                             <strong>{detourOption.simulation ? "选择地图时段开始试算" : "路线对比"}</strong>
                             <p>{detourOption.trip}，地图展示路线长度和路径。需要掉头的路线仅作为路径参考，暂不进行车流试算。</p>
@@ -1115,7 +1139,7 @@ function App() {
               )}
             </section>
 
-            <section className="merge-scenario" aria-labelledby="intervention-assessment-title">
+            <section ref={observationSectionRef} className="merge-scenario" aria-labelledby="intervention-assessment-title">
               <div className="panel-head">
                 <h2 id="intervention-assessment-title">路网历史车流观察</h2>
               </div>
@@ -1134,6 +1158,8 @@ function App() {
                   key={`${appliedRange.start}|${appliedRange.end}`}
                   start={appliedRange.start}
                   end={appliedRange.end}
+                  target={observationTarget}
+                  onSelectTarget={setObservationTarget}
                 />
               ) : null}
             </section>

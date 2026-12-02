@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_db, init_db
-from app.intervention_assessment import assess_signal_adjustment
+from app.intervention_assessment import assess_signal_adjustment, get_historical_associations
+from app.merge_intervention import evaluate_merge_interventions
 from app.merge_scenario import DEFAULT_RECEIVER, simulate_kangtian_detour, simulate_merge
 from ml.versioned_inference import VERSION
 from app.schemas import (
@@ -243,6 +244,14 @@ def direction_flows(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.get("/api/intervention-assessment/associations")
+def historical_traffic_associations(db: Session = Depends(get_db)) -> dict:
+    try:
+        return get_historical_associations(db, VERSION)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.get("/api/intervention-assessment")
 def intervention_assessment(
     start: datetime, end: datetime, target: str = Query(default="stream:S01"),
@@ -264,6 +273,16 @@ def kangtian_detour(
         raise HTTPException(status_code=400, detail="请选择在同一或下一个 5 分钟区间到达。")
     try:
         return simulate_kangtian_detour(db, VERSION, start, end, vehicles, arrival_minutes, route)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/merge-interventions")
+def merge_interventions(start: datetime, end: datetime, db: Session = Depends(get_db)) -> dict:
+    try:
+        return evaluate_merge_interventions(db, VERSION, start, end)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail="本地缺少合流区下游观测文件。") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

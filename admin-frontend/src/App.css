@@ -118,12 +118,36 @@ select option { color: #dcebf5; background: #0d1c2c; }
 .intervention-evidence strong { color: #e4f7ff; font-size: 18px; font-variant-numeric: tabular-nums; }
 .intervention-strategies { display: grid; gap: 7px; }
 .intervention-strategies article { padding: 9px 10px; border: 1px solid rgba(116,198,255,.12); border-radius: 6px; background: rgba(8,24,41,.44); }
+.intervention-plan { border-color: rgba(54,201,210,.45) !important; background: linear-gradient(135deg, rgba(20,68,80,.5), rgba(8,24,41,.65)) !important; }
+.intervention-plan[data-plan="signal"] { border-color: rgba(243,182,76,.48) !important; }
+.intervention-plan[data-plan="observe"] { border-color: rgba(130,154,172,.32) !important; }
+.intervention-plan__top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.intervention-plan__top > div { display: grid; gap: 3px; }
+.intervention-plan__top > div > strong { color: #e2f1f7; font-size: 11px; }
+.intervention-plan__signal { display: grid; gap: 4px; margin-top: 7px; padding: 8px; border-radius: 5px; background: rgba(7,20,32,.48); }
+.intervention-plan__signal small { color: #9bb4c9; font-size: 10px; line-height: 1.45; }
+.intervention-ranking { display: grid; gap: 6px; margin: 8px 0; padding-left: 21px; color: #d1e4ef; font-size: 11px; }
+.intervention-ranking > li { padding: 6px; border-bottom: 1px solid #294453; }
+.intervention-ranking > li > span { display: block; margin-top: 3px; color: #91e2c7; }
+.intervention-ranking > li[data-selected="true"] { background: #193a48; border-radius: 4px; }
+.intervention-ranking details { margin-top: 5px; }
+.intervention-focus { margin-top: 9px; }
+.intervention-signal-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.intervention-signal-options button[aria-pressed="true"] { border-color: #f3c56c; }
+.intervention-plan__signal > strong { color: #f3c56c; font-size: 11px; }
+.intervention-plan__signal > span { color: #e2f1f7; font-size: 11px; }
 .intervention-strategies h3 { margin: 0; color: #91e3e9; font-size: 12px; }
+.intervention-plan[data-plan="signal"] h3 { color: #f3c56c; }
+.intervention-plan[data-plan="observe"] h3 { color: #c1d0da; }
+.intervention-plan__top span { color: #9bb4c9; font-size: 10px; white-space: nowrap; }
 .intervention-strategies p { margin: 4px 0 0; color: #d1e4ef; font-size: 12px; line-height: 1.5; }
 .intervention-strategies .intervention-message-scope { color: var(--muted); font-size: 10px; }
 .intervention-strategies button { margin-top: 7px; }
 .intervention-strategies button:disabled { cursor: default; opacity: .66; }
 .intervention-strategies [role="alert"] { color: #ffadab; }
+.intervention-observation { display: grid; gap: 5px; margin: 7px 0 0; padding: 0; list-style: none; }
+.intervention-strategies .intervention-observation button { display: grid; gap: 2px; width: 100%; margin: 0; text-align: left; }
+.intervention-observation small { color: var(--muted); font-size: 10px; }
 .intervention-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
 .intervention-section { min-width: 0; }
 .intervention-list--framed { padding: 10px 12px; background: rgba(8,24,41,.44); border: 1px solid rgba(116,198,255,.08); border-radius: 9px; }

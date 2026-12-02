@@ -6,6 +6,7 @@ import pandas as pd
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.cache import ttl_cache
 from app.service import require_dataset_version
 from ml.dataset import DEFAULT_SPLIT
 
@@ -96,8 +97,7 @@ def _target_series(db: Session, version: str, target: str,
         site, separator, direction = selection.rpartition("|")
         codes = {"东向西": "E2W", "西向东": "W2E", "北向南": "N2S", "南向北": "S2N"}
         direction = codes.get(direction, direction)
-        allowed = {(item["value"]) for item in _target_options(db, version)}
-        if not separator or target not in allowed:
+        if not separator:
             raise ValueError("请选择一个有新版实测数据的路口方向。")
         sql = (
             "SELECT timestamp, flow_5min AS vehicle_count FROM traffic_approach_observation "
@@ -111,10 +111,13 @@ def _target_series(db: Session, version: str, target: str,
         sql += " AND timestamp>=:start AND timestamp<:end"
         params.update(start=start.isoformat(sep=" "), end=end.isoformat(sep=" "))
     rows = db.execute(text(sql), params).all()
-    return pd.Series(
-        {pd.Timestamp(timestamp): count for timestamp, count in rows},
-        dtype=float,
-    ).sort_index()
+    if not rows:
+        return pd.Series(dtype=float)
+    frame = pd.DataFrame(rows, columns=["timestamp", "vehicle_count"])
+    frame["timestamp"] = pd.to_datetime(frame["timestamp"])
+    # Preserve the last count if multiple records share a timestamp.
+    frame = frame.drop_duplicates("timestamp", keep="last")
+    return frame.set_index("timestamp")["vehicle_count"].astype(float).sort_index()
 
 
 def _historical_link(source: pd.Series, target: pd.Series) -> dict:
@@ -160,6 +163,28 @@ def _historical_link(source: pd.Series, target: pd.Series) -> dict:
     }
 
 
+@ttl_cache(seconds=300, maxsize=8)
+def _historical_links(bind, version: str, stream_modified: int) -> list[dict]:
+    with Session(bind=bind) as db:
+        options = _target_options(db, version)
+        all_source = _source_series(db, version)
+        source_history = all_source["left"].add(all_source["through_right"])
+        return [
+            {**option, **_historical_link(source_history, _target_series(db, version, option["value"]))}
+            for option in options
+        ]
+
+
+def get_historical_associations(db: Session, version: str) -> dict:
+    if not STREAM_FILE.is_file():
+        raise ValueError("缺少合流区下游原始观测文件。")
+    return {
+        "source_site": SOURCE_SITE,
+        "source_direction": "西向东",
+        "historical_links": _historical_links(db.get_bind(), version, STREAM_FILE.stat().st_mtime_ns),
+    }
+
+
 def assess_signal_adjustment(db: Session, version: str, start: datetime, end: datetime,
                              target: str = "stream:S01") -> dict:
     if start.tzinfo is not None or end.tzinfo is not None or end <= start:
@@ -185,15 +210,8 @@ def assess_signal_adjustment(db: Session, version: str, start: datetime, end: da
             "target": None if target_value is None or pd.isna(target_value) else int(target_value),
         })
 
-    all_source = _source_series(db, version)
-    source_history = all_source["left"].add(all_source["through_right"])
-    historical_links = []
-    for option in options:
-        target_history = _target_series(db, version, option["value"])
-        historical_links.append({
-            **option,
-            **_historical_link(source_history, target_history),
-        })
+    associations = get_historical_associations(db, version)
+    historical_links = associations["historical_links"]
     historical_link = next(item for item in historical_links if item["value"] == target)
     source_counts = source_window.sum(min_count=1)
     stream_names = {"left": "左转单车道", "through_right": "直行、右转合计"}
@@ -207,14 +225,12 @@ def assess_signal_adjustment(db: Session, version: str, start: datetime, end: da
     ]
     selected = next(item for item in options if item["value"] == target)
     return {
+        **associations,
         "decision": "observation_only",
-        "source_site": SOURCE_SITE,
-        "source_direction": "西向东",
         "source_summary": source_summary,
         "target": selected,
         "options": options,
         "timeline": points,
         "historical_link": historical_link,
-        "historical_links": historical_links,
         "notice": "显示的是历史实测及时间关联，不是信号干预后的因果预测。",
     }

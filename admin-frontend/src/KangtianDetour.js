@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { fetchKangtianDetour } from "./api/client";
+import RegionalDetourAssessment from "./RegionalDetourAssessment";
 
 const countersByRoute = {
   "kangtian-eastbound": [
@@ -37,18 +38,23 @@ const referenceLabels = {
   "历史总体分布": "历史总体分布（时段差异较大）",
 };
 
-export default function KangtianDetour({ start, end, route }) {
+export default function KangtianDetour({ start, end, route, initialResult }) {
   const counters = countersByRoute[route];
   const conditional = route === "xingfeng-westbound";
   const [vehicles, setVehicles] = useState("3");
   const [arrival, setArrival] = useState("0");
-  const [result, setResult] = useState(null);
+  const [result, setResult] = useState(initialResult || null);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialResult);
 
   useEffect(() => {
     setResult(null);
     setError("");
+    if (initialResult && Number(vehicles) === 3 && Number(arrival) === 0) {
+      setResult(initialResult);
+      setLoading(false);
+      return;
+    }
     if (vehicles === "") {
       setLoading(false);
       return;
@@ -67,7 +73,7 @@ export default function KangtianDetour({ start, end, route }) {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [start, end, route, vehicles, arrival]);
+  }, [start, end, route, vehicles, arrival, initialResult]);
 
   const decision = result?.decision;
   const recipients = counters.filter(({ key }) => decision?.blocked_receivers?.includes(key));
@@ -94,12 +100,16 @@ export default function KangtianDetour({ start, end, route }) {
       {loading && <p role="status">正在读取所选时段的实测车流并刷新试算…</p>}
       {result && (
         <>
+          <RegionalDetourAssessment
+            assessment={result.regional_assessment}
+            counters={counters}
+            departureTimes={decision?.trial_times || []}
+            formatTime={timeLabel}
+          />
           {decision && (
             <div className="detour-decision" data-trial={hasTrial} aria-live="polite">
-              <strong>{conditional
-                ? (hasTrial ? "筛出可进一步核查的时段" : "当前时段未筛出绕行时段")
-                : (hasTrial ? "筛出可进一步核查的时段" : "当前数据支持保持原路线")}</strong>
-              {!hasTrial && <p>本次检查 {intervalCount} 个 5 分钟区间，没有区间同时满足持续高流量和接收方向有余量的条件。</p>}
+              <strong>筛查结果</strong>
+              {!hasTrial && <p>本次检查 {intervalCount} 个 5 分钟区间，试算绕行 0 辆。</p>}
               {hasTrial && (
                 <p>{decision.eligible_intervals} 个 5 分钟区间符合条件，试算绕行 {format.format(result.moved)} 辆。</p>
               )}
@@ -114,8 +124,7 @@ export default function KangtianDetour({ start, end, route }) {
                 <summary>查看判定依据</summary>
                 <p>{counters[0].name}连续 10 分钟高于同类参考车流，才进入改道评估。车速作为影响观察值，不再作为缺失数据或单次偏快时的否决条件。</p>
                 <p>两处接收方向加上拟改道车辆后，车流都需在各自历史的八成分位线以内。参考按工作日或周末与小时匹配。</p>
-                <p>历史参考样本较少时，系统依次回退到合并工作日与周末的同小时分布、该方向历史总体分布，并标明实际口径。仍缺车速或参考数据的区间不会被当作拥堵或畅通的证据。</p>
-                {hasTrial && <p>符合条件的区间起点为 {decision.trial_times.map(timeLabel).join("、")}。</p>}
+                <p>历史参考样本较少时，系统依次回退到合并工作日与周末的同小时分布、该方向历史总体分布，并标明实际口径。</p>
               </details>
             </div>
           )}
