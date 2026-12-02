@@ -46,21 +46,27 @@ def _source_series(db: Session, version: str, start: datetime | None = None,
     return frame.reindex(columns=["left", "through_right"]).sort_index()
 
 
-def _target_options(db: Session, version: str) -> list[dict]:
+def _approach_options(db: Session, version: str) -> list[dict]:
     rows = db.execute(text(
         "SELECT DISTINCT site_name, direction FROM traffic_approach_observation "
-        "WHERE dataset_version=:version AND site_name != :source "
-        "AND data_valid_flag=1 ORDER BY site_name,direction"
-    ), {"version": version, "source": SOURCE_SITE}).all()
+        "WHERE dataset_version=:version AND data_valid_flag=1 "
+        "AND flow_5min IS NOT NULL ORDER BY site_name,direction"
+    ), {"version": version}).all()
     names = {"E2W": "东向西", "W2E": "西向东", "N2S": "北向南", "S2N": "南向北"}
-    options = [
-        {"value": f"approach:{site}|{direction}", "label": f"{site} · {names.get(direction, direction)}", "kind": "交叉口方向"}
+    return [
+        {"value": f"approach:{site}|{direction}", "label": f"{site} · {names.get(direction, direction)}",
+         "kind": "交叉口方向", "site": site, "direction": names.get(direction, direction)}
         for site, direction in rows
     ]
-    options.extend(
-        {"value": key, "label": label, "kind": "合流区实测点"}
-        for key, (label, _) in DOWNSTREAM_STREAMS.items()
-    )
+
+
+def _target_options(approaches: list[dict], source_site: str, include_streams: bool) -> list[dict]:
+    options = [item for item in approaches if item["site"] != source_site]
+    if include_streams:
+        options.extend(
+            {"value": key, "label": label, "kind": "合流区实测点"}
+            for key, (label, _) in DOWNSTREAM_STREAMS.items()
+        )
     return options
 
 
@@ -163,12 +169,16 @@ def _historical_link(source: pd.Series, target: pd.Series) -> dict:
     }
 
 
-@ttl_cache(seconds=300, maxsize=8)
-def _historical_links(bind, version: str, stream_modified: int) -> list[dict]:
+@ttl_cache(seconds=300, maxsize=32)
+def _historical_links(bind, version: str, stream_modified: int | None, source_value: str | None,
+                      source_site: str) -> list[dict]:
     with Session(bind=bind) as db:
-        options = _target_options(db, version)
-        all_source = _source_series(db, version)
-        source_history = all_source["left"].add(all_source["through_right"])
+        options = _target_options(_approach_options(db, version), source_site, stream_modified is not None)
+        if source_value is None:
+            all_source = _source_series(db, version)
+            source_history = all_source["left"].add(all_source["through_right"])
+        else:
+            source_history = _target_series(db, version, source_value)
         return [
             {**option, **_historical_link(source_history, _target_series(db, version, option["value"]))}
             for option in options
@@ -181,16 +191,19 @@ def get_historical_associations(db: Session, version: str) -> dict:
     return {
         "source_site": SOURCE_SITE,
         "source_direction": "西向东",
-        "historical_links": _historical_links(db.get_bind(), version, STREAM_FILE.stat().st_mtime_ns),
+        "historical_links": _historical_links(db.get_bind(), version, STREAM_FILE.stat().st_mtime_ns, None, SOURCE_SITE),
     }
 
 
 def assess_signal_adjustment(db: Session, version: str, start: datetime, end: datetime,
-                             target: str = "stream:S01") -> dict:
+                             target: str = "stream:S01", source: str | None = None) -> dict:
     if start.tzinfo is not None or end.tzinfo is not None or end <= start:
         raise ValueError("请选择有效的本地观测时段。")
     require_dataset_version(version)
-    options = _target_options(db, version)
+    approaches = _approach_options(db, version)
+    if source is not None:
+        return _assess_approach(db, version, start, end, target, source, approaches)
+    options = _target_options(approaches, SOURCE_SITE, include_streams=True)
     if target not in {item["value"] for item in options}:
         raise ValueError("请选择一个有新版实测数据的路口方向。")
 
@@ -233,4 +246,29 @@ def assess_signal_adjustment(db: Session, version: str, start: datetime, end: da
         "timeline": points,
         "historical_link": historical_link,
         "notice": "显示的是历史实测及时间关联，不是信号干预后的因果预测。",
+    }
+
+
+def _assess_approach(db: Session, version: str, start: datetime, end: datetime,
+                     target: str, source: str, approaches: list[dict]) -> dict:
+    reference = next((item for item in approaches if item["value"] == source), None)
+    if reference is None:
+        raise ValueError("请选择一个有新版实测数据的参照路口方向。")
+
+    modified = STREAM_FILE.stat().st_mtime_ns if STREAM_FILE.is_file() else None
+    links = _historical_links(db.get_bind(), version, modified, source, reference["site"])
+    selected = next((item for item in links if item["value"] == target), None)
+    if selected is None and links:
+        selected = max(links, key=lambda item: abs(item["correlation"]) if item["correlation"] is not None else -1)
+
+    source_window = _target_series(db, version, source, start, end)
+    target_window = _target_series(db, version, selected["value"], start, end) if selected else pd.Series(dtype=float)
+    return {
+        "source": reference,
+        "source_options": approaches,
+        "source_total": int(source_window.sum()) if not source_window.empty else None,
+        "target": selected,
+        "target_total": int(target_window.sum()) if not target_window.empty else None,
+        "historical_link": selected,
+        "historical_links": links,
     }

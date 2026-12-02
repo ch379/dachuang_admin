@@ -8,11 +8,10 @@ import InterventionObservation from "./InterventionObservation";
 import TrafficPropagation from "./TrafficPropagation";
 
 export default function InterventionPanel({
-  range, targets, selectedId, onSelect, flowStatus, detourLoading, onOpenDetour, onOpenObservation,
+  range, targets, selectedId, onSelect, flowStatus, detourLoading, onOpenDetour, onOpenObservation, onBaselineOnly,
 }) {
   const [alerts, setAlerts] = useState({});
   const [signalOption, setSignalOption] = useState("");
-  const comparisonRef = useRef(null);
   const pending = useRef(new Set());
   const target = targets.find(({ id }) => id === selectedId) || targets[0];
   const advice = target && buildInterventionAdvice(target);
@@ -46,8 +45,8 @@ export default function InterventionPanel({
   return (
     <section aria-labelledby="intervention-title">
       <div className="panel-head"><h2 id="intervention-title">干预建议</h2></div>
-      <div className="intervention-strategies" ref={comparisonRef}>
-        <MergeInterventionComparison range={range} signalOption={signalOption} />
+      <div className="intervention-strategies">
+        <MergeInterventionComparison range={range} signalOption={signalOption} onBaselineOnly={onBaselineOnly} />
         <TrafficPropagation range={range} />
       </div>
       {!target ? (
@@ -85,7 +84,7 @@ export default function InterventionPanel({
                 <span>{plan.confidence}</span>
               </div>
               <p>{plan.reason}</p>
-              {plan.key === "detour" && evaluation?.result && (
+              {onOpenDetour && plan.key === "detour" && evaluation?.result && (
                 <button type="button" className="intervention-assessment__button"
                   onClick={() => onOpenDetour(evaluation.key)}>查看首选方案</button>
               )}
@@ -99,7 +98,7 @@ export default function InterventionPanel({
                 ? `${evaluation.title}。有 ${eligible} 个区间通过筛查，试算绕行 ${evaluation.result.moved} 辆。`
                 : evaluation?.result ? "所选时段未筛出可建议的绕行区间。"
                   : evaluation ? "该方向的试算暂时无法读取。" : "该方向暂无已接入的绕行试算。"}</p>
-              {evaluation?.result && <button type="button" className="intervention-assessment__button"
+              {onOpenDetour && evaluation?.result && <button type="button" className="intervention-assessment__button"
                 onClick={() => onOpenDetour(evaluation.key)}>查看路线和车流变化</button>}
             </article>
             <InterventionObservation siteName={target.siteName} direction={target.direction}
@@ -112,10 +111,7 @@ export default function InterventionPanel({
                 {["green", "red"].map((phase) => (
                   <button key={phase} type="button" className="intervention-assessment__button"
                     aria-pressed={signalOption === phase}
-                    onClick={() => {
-                      setSignalOption(phase);
-                      comparisonRef.current?.scrollIntoView({ block: "start" });
-                    }}>
+                    onClick={() => setSignalOption(phase)}>
                     {phase === "green" ? "试算延长绿灯" : "试算延长红灯"}
                   </button>
                 ))}

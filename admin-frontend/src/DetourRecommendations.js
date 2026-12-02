@@ -26,7 +26,6 @@ export default function DetourRecommendations({ evaluations, loading, onSelect, 
             {regionalDetourLabel(result.regional_assessment) || "通过筛查"} · {result.decision.eligible_intervals} 个 5 分钟区间
           </span>
           <strong>{title}</strong>
-          <span>试算改道 {result.moved} 辆，点击查看路线和车流影响</span>
         </button>
       ))}
     </div>

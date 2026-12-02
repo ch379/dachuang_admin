@@ -18,25 +18,6 @@ const countersByRoute = {
 
 const format = new Intl.NumberFormat("zh-CN");
 const timeLabel = (value) => value?.replace("T", " ").slice(5, 16);
-const decisionReasons = [
-  ["normal", "车流未持续超过同类时段参考线"],
-  ["short_or_fast", "车流偏高，但持续时间不足 10 分钟"],
-  ["receiver_pressure", "绕行会使接收方向车流高于同类时段的历史参考线"],
-  ["missing_evidence", "历史样本或有效车速不足"],
-  ["no_vehicles", "试算可绕行车辆为零"],
-];
-const reasonLabels = {
-  normal: "未持续达到拥堵筛查条件",
-  short_or_fast: "车流偏高，但持续时间不足 10 分钟",
-  receiver_pressure: "绕行后接收方向会超过历史参考线",
-  missing_evidence: "缺少可用的历史参考值或车速记录",
-  no_vehicles: "该区间没有可计入的绕行车辆",
-};
-const referenceLabels = {
-  "同星期类型同小时": "同星期类型同小时",
-  "同小时跨星期类型": "同小时（合并工作日和周末）",
-  "历史总体分布": "历史总体分布（时段差异较大）",
-};
 
 export default function KangtianDetour({ start, end, route, initialResult }) {
   const counters = countersByRoute[route];
@@ -76,9 +57,7 @@ export default function KangtianDetour({ start, end, route, initialResult }) {
   }, [start, end, route, vehicles, arrival, initialResult]);
 
   const decision = result?.decision;
-  const recipients = counters.filter(({ key }) => decision?.blocked_receivers?.includes(key));
   const hasTrial = decision?.eligible_intervals > 0;
-  const intervalCount = decision?.total_intervals || 0;
   const plottedValues = (result?.timeline || []).flatMap((point) => counters.map(({ key }) => Math.abs(Number(point[key]) || 0)));
   const chartExtent = Math.max(vehicles === "" ? 0 : Number(vehicles), ...plottedValues, 1);
 
@@ -106,28 +85,6 @@ export default function KangtianDetour({ start, end, route, initialResult }) {
             departureTimes={decision?.trial_times || []}
             formatTime={timeLabel}
           />
-          {decision && (
-            <div className="detour-decision" data-trial={hasTrial} aria-live="polite">
-              <strong>筛查结果</strong>
-              {!hasTrial && <p>本次检查 {intervalCount} 个 5 分钟区间，试算绕行 0 辆。</p>}
-              {hasTrial && (
-                <p>{decision.eligible_intervals} 个 5 分钟区间符合条件，试算绕行 {format.format(result.moved)} 辆。</p>
-              )}
-              {decisionReasons.map(([key]) => decision.reasons?.[key] > 0 && (
-                <p key={key}>{decision.reasons[key]} 个区间 · {reasonLabels[key]}</p>
-              ))}
-              {recipients.length > 0 && <p>接收压力涉及{recipients.map(({ name }) => name).join("、")}。</p>}
-              {Object.entries(decision.reference_levels || {}).map(([level, count]) => (
-                <p key={level}>参考口径：{referenceLabels[level] || level}，覆盖 {count} 个区间。</p>
-              ))}
-              <details>
-                <summary>查看判定依据</summary>
-                <p>{counters[0].name}连续 10 分钟高于同类参考车流，才进入改道评估。车速作为影响观察值，不再作为缺失数据或单次偏快时的否决条件。</p>
-                <p>两处接收方向加上拟改道车辆后，车流都需在各自历史的八成分位线以内。参考按工作日或周末与小时匹配。</p>
-                <p>历史参考样本较少时，系统依次回退到合并工作日与周末的同小时分布、该方向历史总体分布，并标明实际口径。</p>
-              </details>
-            </div>
-          )}
           <table>
             <caption>{timeLabel(result.start)} 至 {timeLabel(result.end)} · 累计车辆</caption>
             <thead><tr><th scope="col">观测方向</th><th scope="col">实测</th><th scope="col">试算</th><th scope="col">增减</th></tr></thead>
@@ -176,9 +133,7 @@ export default function KangtianDetour({ start, end, route, initialResult }) {
           </div>
         </>
       )}
-      <p className="detour-note">{conditional
-        ? "试算假定绕行车辆经过恒福路北侧和康田路南侧计数线。星峰路左转压力缺少数据，当前仅供方案核对。"
-        : "沿用地图时段。按图示路线估算车辆增减，检测线对应关系仍待现场核实。"}</p>
+      {!conditional && <p className="detour-note">沿用地图时段。按图示路线估算车辆增减，检测线对应关系仍待现场核实。</p>}
     </>
   );
 }

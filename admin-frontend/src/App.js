@@ -242,11 +242,6 @@ const DIVERSION_OPTIONS = {
   "xingfeng-kangtian": {
     simulation: "xingfeng-westbound",
     paths: xingfengRoutes,
-    pending: [
-      "星峰路东侧 · 缺少左转计数",
-      "恒福路附近 · 核实右转支路是否经过 S05 计数线",
-      "星峰路—康田路交叉口 · 核实绕行车辆是否经过 S21 计数线",
-    ],
   },
   "kangtian-hengfu": {
     trip: "康田路至恒福路",
@@ -304,10 +299,21 @@ function App() {
   const [error, setError] = useState("");
   const [selectedInterventionTargetId, setSelectedInterventionTargetId] = useState("");
   const [showInterventionAssessment, setShowInterventionAssessment] = useState(false);
+  const [observationSource, setObservationSource] = useState("approach:星峰路—康田路交叉口|W2E");
   const [observationTarget, setObservationTarget] = useState("stream:S01");
   const observationSectionRef = useRef(null);
   const [showDetour, setShowDetour] = useState(false);
   const [selectedDetourKey, setSelectedDetourKey] = useState("");
+  const [maintainCurrentRange, setMaintainCurrentRange] = useState(null);
+  const maintainCurrent = maintainCurrentRange === appliedRange;
+  const handleBaselineOnly = useCallback((isBaselineOnly) => {
+    setMaintainCurrentRange(isBaselineOnly ? appliedRange : null);
+    if (isBaselineOnly) {
+      setShowDetour(false);
+      setSelectedDetourKey("");
+      setShowInterventionAssessment(true);
+    }
+  }, [appliedRange]);
   const [detourOrigin, detourDestination] = selectedDetourKey.split("-");
   const detourOption = DIVERSION_OPTIONS[selectedDetourKey];
   const detourPaths = detourOption?.paths;
@@ -1100,18 +1106,19 @@ function App() {
               onSelect={focusInterventionTarget}
               flowStatus={flowStatus}
               detourLoading={detourLoading}
+              onBaselineOnly={handleBaselineOnly}
               onOpenObservation={(target) => {
                 setObservationTarget(target);
                 setShowInterventionAssessment(true);
-                observationSectionRef.current?.scrollIntoView({ block: "start" });
+                observationSectionRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
               }}
-              onOpenDetour={(key) => {
+              onOpenDetour={maintainCurrent ? undefined : (key) => {
                 setShowDetour(true);
                 setSelectedDetourKey(key);
               }}
             />
 
-            <section className="merge-scenario" aria-labelledby="diversion-title">
+            <section className="merge-scenario" aria-labelledby="diversion-title" hidden={maintainCurrent}>
               <div className="panel-head">
                 <h2 id="diversion-title">改道情景</h2>
               </div>
@@ -1150,13 +1157,6 @@ function App() {
                           </li>
                         ))}
                       </ul>
-                      {detourOption.pending && (
-                        <div className="detour-decision">
-                          <strong>该路线的试算数据还需核对</strong>
-                          <ul>{detourOption.pending.map((item) => <li key={item}>{item}</li>)}</ul>
-                          <p>这些是路线与现有检测数据的对应关系待确认，不表示没有车流数据。核实前，试算结果仅供参考。</p>
-                        </div>
-                      )}
                       {detourOption.simulation && appliedRange.start && appliedRange.end
                         ? <KangtianDetour key={`${detourOption.simulation}|${appliedRange.start}|${appliedRange.end}`} route={detourOption.simulation}
                             start={appliedRange.start} end={appliedRange.end}
@@ -1173,9 +1173,8 @@ function App() {
 
             <section ref={observationSectionRef} className="merge-scenario" aria-labelledby="intervention-assessment-title">
               <div className="panel-head">
-                <h2 id="intervention-assessment-title">路网历史车流观察</h2>
+                <h2 id="intervention-assessment-title">路网历史车流关联</h2>
               </div>
-              <p>观察康田路与其他实测点的车流变化</p>
               <button
                 type="button"
                 className="intervention-assessment__button"
@@ -1183,13 +1182,14 @@ function App() {
                 disabled={!appliedRange.start || !appliedRange.end}
                 onClick={() => setShowInterventionAssessment((value) => !value)}
               >
-                {showInterventionAssessment ? "收起图表" : "查看历史车流"}
+                {showInterventionAssessment ? "收起关联图" : "查看路口关联"}
               </button>
               {showInterventionAssessment ? (
                 <InterventionAssessment
-                  key={`${appliedRange.start}|${appliedRange.end}`}
                   start={appliedRange.start}
                   end={appliedRange.end}
+                  source={observationSource}
+                  onSelectSource={setObservationSource}
                   target={observationTarget}
                   onSelectTarget={setObservationTarget}
                 />

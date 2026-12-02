@@ -266,10 +266,11 @@ def historical_traffic_associations(db: Session = Depends(get_db)) -> dict:
 @app.get("/api/intervention-assessment")
 def intervention_assessment(
     start: datetime, end: datetime, target: str = Query(default="stream:S01"),
+    source: str | None = None,
     db: Session = Depends(get_db),
 ) -> dict:
     try:
-        return assess_signal_adjustment(db, VERSION, start, end, target)
+        return assess_signal_adjustment(db, VERSION, start, end, target, source)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

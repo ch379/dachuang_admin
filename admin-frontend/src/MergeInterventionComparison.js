@@ -15,6 +15,10 @@ function rankingScore(plan) {
   return plan.reduction + strategyBonus(plan);
 }
 
+function hasTrialQuantities({ actions, quantities }) {
+  return actions.every((action) => quantities[action] > 0);
+}
+
 function isSignalDetour(plan) {
   return plan.actions.length === 2 && plan.quantities.detour > 0
     && signalActions.some((action) => plan.quantities[action] > 0);
@@ -36,7 +40,7 @@ function trialErrorMessage(error) {
   return `合流区试算请求失败（HTTP ${error.response.status}），可以重试。`;
 }
 
-export default function MergeInterventionComparison({ range, signalOption }) {
+export default function MergeInterventionComparison({ range, signalOption, onBaselineOnly }) {
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -48,18 +52,20 @@ export default function MergeInterventionComparison({ range, signalOption }) {
     setResult(null);
     setError("");
     fetchMergeInterventions({ start, end }, controller.signal).then((data) => {
-      if (!controller.signal.aborted) setResult(data);
+      if (!controller.signal.aborted) {
+        setResult(data);
+        const availablePlans = (data.plans || []).filter(hasTrialQuantities);
+        onBaselineOnly(availablePlans.length === 1 && availablePlans[0].actions.length === 0);
+      }
     }).catch((requestError) => {
       if (!controller.signal.aborted) setError(trialErrorMessage(requestError));
     });
     return () => controller.abort();
-  }, [start, end, attempt]);
+  }, [start, end, attempt, onBaselineOnly]);
 
   if (!start || !end) return null;
   const plans = result?.plans || [];
-  const combinationRates = result?.signal_detour_response_percentages;
-  const recommendation = plans[0];
-  const displayedPlans = plans.filter(({ actions, quantities }) => actions.every((action) => quantities[action] > 0))
+  const displayedPlans = plans.filter(hasTrialQuantities)
     .sort((a, b) => rankingScore(b) - rankingScore(a) || Number(isSignalDetour(b)) - Number(isSignalDetour(a)))
     .slice(0, displayLimit);
   const leader = displayedPlans[0];
@@ -67,7 +73,6 @@ export default function MergeInterventionComparison({ range, signalOption }) {
   return (
     <article className="intervention-plan" aria-label="合流区综合方案">
       <h3>合流区综合方案</h3>
-      <p>恒福路北向南情景。榜单按减压得分排序，得分含改道策略权重。执行建议同时检查四个观测点每 5 分钟的压力变化。</p>
       <p className="intervention-message-scope">主线沿用实测值，匝道变化按情景假设估算。</p>
       {error ? (
         <>
@@ -77,7 +82,6 @@ export default function MergeInterventionComparison({ range, signalOption }) {
         </>
       ) : !result ? <p role="status">正在比较改道、提醒和信号情景…</p> : (
         <>
-          {recommendation && <p><strong>执行建议 · {recommendation.actions.map((action) => names[action]).join(" ＋ ") || "维持现状"}</strong>{recommendation.actions.length === 0 && " · 未找到通过筛查的减压方案"}</p>}
           {signal && <p role="status">{names[signalOption]}单独试算{!signal.qualified && ` · ${screeningLabel(signal)}`}{!displayedPlans.includes(signal) && " · 未列入下方六项"}</p>}
           <ol className="intervention-ranking">
             {displayedPlans.map((plan) => (
@@ -106,11 +110,6 @@ export default function MergeInterventionComparison({ range, signalOption }) {
           </ol>
         </>
       )}
-      <details>
-        <summary>查看情景假设</summary>
-        <p>常规方案每 5 分钟最多调整该入口约 10% 车流。改道与调灯组合按{combinationRates?.length ? ` ${combinationRates.map((rate) => `${rate}%`).join("、")} 等比例` : "不同响应比例"}试算，两项措施共用额度。提醒让部分车辆晚 5 分钟出发。延长红灯让部分车辆晚 5 分钟放行，并将滞留计入入口压力。延长绿灯试算提前一个区间放行。</p>
-        <p>假设受影响车辆的一半原经匝道，并在 5 分钟后到达。改道车流计入康田路东向西。参考线取历史第 80 百分位，得分合计各点位的超线量变化。</p>
-      </details>
     </article>
   );
 }

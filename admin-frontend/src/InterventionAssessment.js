@@ -1,52 +1,40 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  CartesianGrid,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import { fetchInterventionAssessment } from "./api/client";
 
 const number = new Intl.NumberFormat("zh-CN");
-const EMPTY_TIMELINE = [];
-const colors = { left: "#8b7bff", through_right: "#36c9d2", target: "#f3b64c" };
 const ASSOCIATION_COLORS = { positive: "#43c8c2", negative: "#f17c68", neutral: "#738ba0" };
 
-function shortTime(value) {
-  return value ? value.slice(11, 16) : "";
-}
-
-export default function InterventionAssessment({ start, end, target, onSelectTarget }) {
+export default function InterventionAssessment({ start, end, source, onSelectSource, target, onSelectTarget }) {
   const [assessment, setAssessment] = useState(null);
   const [error, setError] = useState("");
+  const request = useMemo(() => ({ start, end, source, target }), [start, end, source, target]);
+  const isCurrent = assessment?.request === request;
+  const loading = !isCurrent && !error;
 
   useEffect(() => {
     const controller = new AbortController();
-    setAssessment(null);
     setError("");
-    fetchInterventionAssessment({ start, end, target }, controller.signal).then((result) => {
-      if (!controller.signal.aborted) setAssessment(result);
+    fetchInterventionAssessment(request, controller.signal).then((result) => {
+      if (!controller.signal.aborted) {
+        if (!Array.isArray(result.source_options)) {
+          setError("当前后端尚未加载参照路口功能。");
+          return;
+        }
+        setAssessment({ ...result, request });
+      }
     }).catch((requestError) => {
       if (!controller.signal.aborted) setError(requestError.response?.data?.detail || "历史车流加载失败。");
     });
     return () => controller.abort();
-  }, [start, end, target]);
+  }, [request]);
 
-  const timeline = assessment?.timeline || EMPTY_TIMELINE;
-  const sourceTotal = useMemo(
-    () => (assessment?.source_summary || []).reduce((sum, stream) => sum + (stream.vehicles || 0), 0),
-    [assessment]
-  );
-  const targetTotal = useMemo(
-    () => timeline.some((point) => point.target != null)
-      ? timeline.reduce((sum, point) => sum + (point.target || 0), 0)
-      : null,
-    [timeline]
-  );
-  const association = assessment?.historical_link;
+  const sourceOptions = assessment?.source_options || [];
+  const reference = sourceOptions.find((item) => item.value === source);
+  const sites = [...new Set(sourceOptions.map((item) => item.site))];
+  const directions = sourceOptions.filter((item) => item.site === reference?.site);
+  const formatTotal = (total) => total == null ? "无观测" : `${number.format(total)} 辆`;
+  const association = isCurrent ? assessment.historical_link : null;
+  const previousReference = Boolean(assessment && assessment.request.source !== source);
   const rankedAssociations = useMemo(
     () => [...(assessment?.historical_links || [])]
       .sort((first, second) => {
@@ -56,9 +44,11 @@ export default function InterventionAssessment({ start, end, target, onSelectTar
       }),
     [assessment]
   );
-  const associationChart = rankedAssociations.map((item, index) => ({
+  const targetLabel = assessment?.request.target === target
+    ? assessment.target?.label
+    : rankedAssociations.find((item) => item.value === target)?.label;
+  const associationChart = rankedAssociations.map((item) => ({
     ...item,
-    rank: index + 1,
     chartLabel: item.kind === "交叉口方向"
       ? item.label.split(" · ")[0].replace(/交叉口$/, "")
       : item.label.replace("合流区", ""),
@@ -70,23 +60,42 @@ export default function InterventionAssessment({ start, end, target, onSelectTar
 
   return (
     <div className="intervention-assessment">
-      <p className="intervention-assessment__badge">历史实测观察 · 不是干预后预测</p>
+      <p className="intervention-assessment__badge">基于历史实测数据</p>
+      {reference && (
+        <div className="intervention-assessment__reference">
+          <label>
+            参照路口
+            <select value={reference.site} onChange={(event) => {
+              const choices = sourceOptions.filter((item) => item.site === event.target.value);
+              onSelectSource((choices.find((item) => item.direction === reference.direction) ?? choices[0]).value);
+            }}>
+              {sites.map((site) => <option key={site}>{site}</option>)}
+            </select>
+          </label>
+          <label>
+            参照方向
+            <select value={source} onChange={(event) => onSelectSource(event.target.value)}>
+              {directions.map((item) => <option key={item.value} value={item.value}>{item.direction}</option>)}
+            </select>
+          </label>
+        </div>
+      )}
       <div className="intervention-assessment__summary">
-        <article><span>康田路西向东实测</span><strong>{assessment ? `${number.format(sourceTotal)} 辆` : "—"}</strong></article>
-        <article><span>{assessment?.target.label || "下游观测点"}实测</span><strong>{targetTotal == null ? "无观测" : `${number.format(targetTotal)} 辆`}</strong></article>
+        <article><span>{reference?.label || "参照路口"}实测</span><strong>{isCurrent ? formatTotal(assessment.source_total) : "—"}</strong></article>
+        <article><span>{targetLabel || "对比观测点"}实测</span><strong>{isCurrent ? formatTotal(assessment.target_total) : "—"}</strong></article>
         <article>
-          <span>历史同时段关联</span>
+          <span>历史车流关联</span>
           <strong>
-            {association?.correlation == null ? "样本不足" : `r = ${association.correlation}`}
+            {!isCurrent ? "—" : association?.correlation == null ? "样本不足" : `r = ${association.correlation}`}
           </strong>
           {association?.best_lag_minutes != null ? <small>最强关联时差 {association.best_lag_minutes} 分钟</small> : null}
         </article>
       </div>
 
-      <section className="intervention-assessment__links" aria-label="所有观测点的历史关联图表">
+      <section className="intervention-assessment__links" aria-label="所有观测点的历史关联图表" aria-busy={loading}>
         <div className="intervention-assessment__links-heading">
           <h3>路口历史关联</h3>
-          <span>按 |r| 排序 · 点击项目查看实测曲线</span>
+          <span>{previousReference ? "暂显示上一个参照方向的排名" : "按 |r| 排序 · 点击查看点位概况"}</span>
         </div>
         {rankedAssociations.length ? (
           <div className="intervention-assessment__association-list">
@@ -96,8 +105,9 @@ export default function InterventionAssessment({ start, end, target, onSelectTar
                 className="intervention-assessment__association-item"
                 key={item.value}
                 type="button"
-                aria-pressed={item.value === target}
-                onClick={() => onSelectTarget(item.value)}
+                aria-pressed={!previousReference && item.value === (isCurrent ? assessment.target?.value : target)}
+                aria-disabled={previousReference || undefined}
+                onClick={() => { if (!previousReference) onSelectTarget(item.value); }}
               >
                 <span className="intervention-assessment__association-name">
                   <strong>{item.chartLabel}</strong>
@@ -129,49 +139,11 @@ export default function InterventionAssessment({ start, end, target, onSelectTar
               <small>越靠近两端，历史相关强度越高</small>
             </div>
           </div>
-        ) : <p className="intervention-assessment__empty">当前数据中没有可计算的观测点。</p>}
+        ) : assessment ? <p className="intervention-assessment__empty">当前数据中没有可计算的观测点。</p> : null}
       </section>
 
       {error ? <p role="alert">{error}</p> : null}
-      {!assessment && !error ? <p role="status">正在读取所选时段的实测车流…</p> : null}
-      {assessment ? (
-        <>
-          <div className="intervention-assessment__chart">
-            <h3>康田路西向东车道组</h3>
-            <ResponsiveContainer width="100%" height={180}>
-              <LineChart data={timeline} margin={{ top: 8, right: 12, left: -18, bottom: 0 }}>
-                <CartesianGrid stroke="rgba(148,163,184,0.14)" vertical={false} />
-                <XAxis dataKey="timestamp" tickFormatter={shortTime} tick={{ fill: "#8da6bb", fontSize: 10 }} />
-                <YAxis tick={{ fill: "#8da6bb", fontSize: 10 }} />
-                <Tooltip labelFormatter={(label) => shortTime(label)} />
-                <Line name="左转单车道" type="monotone" dataKey="left" stroke={colors.left} strokeWidth={2} dot={false} connectNulls={false} />
-                <Line name="直行、右转合计" type="monotone" dataKey="through_right" stroke={colors.through_right} strokeWidth={2} dot={false} connectNulls={false} />
-              </LineChart>
-            </ResponsiveContainer>
-            <div className="intervention-assessment__legend">
-              <span><i style={{ background: colors.left }} />左转单车道</span>
-              <span><i style={{ background: colors.through_right }} />直行、右转合计</span>
-            </div>
-          </div>
-
-          <div className="intervention-assessment__chart">
-            <h3>{assessment.target.label} · 同时段实测</h3>
-            <ResponsiveContainer width="100%" height={150}>
-              <LineChart data={timeline} margin={{ top: 8, right: 12, left: -18, bottom: 0 }}>
-                <CartesianGrid stroke="rgba(148,163,184,0.14)" vertical={false} />
-                <XAxis dataKey="timestamp" tickFormatter={shortTime} tick={{ fill: "#8da6bb", fontSize: 10 }} />
-                <YAxis tick={{ fill: "#8da6bb", fontSize: 10 }} />
-                <Tooltip labelFormatter={(label) => shortTime(label)} />
-                <Line name={assessment.target.label} type="monotone" dataKey="target" stroke={colors.target} strokeWidth={2.2} dot={false} connectNulls={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-          <p className="intervention-assessment__notice">
-            {assessment.notice} 起点车流按康田路西向东的两组车道计数合计。排名使用扣除星期和时刻规律后的历史变化，按 |r| 从强到弱排列，并检查 0–30 分钟时差。当前选中点位共有 {number.format(association?.sample_count || 0)} 个对齐样本（{association?.period || "历史样本不足"}）。相关性不能证明干预会造成其他路口变化。
-          </p>
-          <p className="intervention-assessment__period">当前实测窗口 {start.replace("T", " ")} 至 {end.replace("T", " ")}。图表展示每 5 分钟观测值。</p>
-        </>
-      ) : null}
+      {loading && <p role="status">正在更新历史关联和实测车流…</p>}
     </div>
   );
 }
