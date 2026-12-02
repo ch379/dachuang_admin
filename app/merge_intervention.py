@@ -18,7 +18,9 @@ POINTS = {
     "ramp": "合流区北向南匝道",
 }
 RESPONSE = 0.10
+SIGNAL_DETOUR_RESPONSES = (RESPONSE, 0.15, 0.18)
 RAMP_SHARE = 0.50
+DETOUR_BUDGET_SHARES = (0.25, 0.5, 0.75, 1.0)
 
 
 def _streams(modified):
@@ -40,9 +42,9 @@ def _references(bind, version, cutoff, modified):
     return pd.Series({**approach, **downstream})
 
 
-def _scenario(baseline, limits, actions):
+def _scenario(baseline, limits, actions, *, trial_only=False, detour_share=1.0, response=RESPONSE):
     flows = baseline.copy()
-    budget = baseline["source"].to_numpy() * RESPONSE
+    budget = baseline["source"].to_numpy() * response
     available = budget.copy()
     queue = np.zeros(len(flows))
     quantities = dict.fromkeys(actions, 0.0)
@@ -57,7 +59,9 @@ def _scenario(baseline, limits, actions):
             # All approaches share the same per-bin response budget in a combination.
             amount = min(available[origin], source[origin] - limits["source"], ramp[origin + 1] / RAMP_SHARE)
             if action == "detour":
-                amount = min(amount, max(0, limits["receiver"] - receiver[destination]))
+                amount = min(amount, budget[origin] * detour_share)
+                if not trial_only:
+                    amount = min(amount, max(0, limits["receiver"] - receiver[destination]))
                 receiver[destination] += amount
             else:
                 # Shift arrivals or releases, preserving vehicles and tracking red-light holding.
@@ -76,6 +80,61 @@ def _scenario(baseline, limits, actions):
     pressure = flows.copy()
     pressure["source"] += queue
     return flows, pressure, quantities
+
+
+def _score_plan(baseline, limits, before, actions, *, trial_only=False, detour_share=1.0, response=RESPONSE):
+    flows, pressure, quantities = _scenario(
+        baseline, limits, actions, trial_only=trial_only, detour_share=detour_share, response=response,
+    )
+    after = pressure.sub(limits).clip(lower=0)
+    pressure_change = after - before
+    reduction = round(float((before.sum() - after.sum()).sum()), 2)
+    interval_checks = []
+    for key in POINTS:
+        increases = pressure_change.loc[pressure_change[key].gt(1e-9), key]
+        if not increases.empty:
+            interval_checks.append({
+                "point": POINTS[key],
+                "worse_intervals": len(increases),
+                "max_increase": float(increases.max()),
+                "worst_at": increases.idxmax().isoformat(),
+            })
+    return {
+        "actions": list(actions),
+        "qualified": not actions or (reduction > 0 and not interval_checks and not trial_only),
+        "trial_only": trial_only,
+        "response_percent": round(response * 100),
+        "reduction": reduction,
+        "interval_checks": interval_checks,
+        "quantities": {action: round(amount, 2) for action, amount in quantities.items()},
+        "points": [{
+            "key": key,
+            "label": label,
+            "before": round(float(before[key].sum()), 2),
+            "after": round(float(after[key].sum()), 2),
+            "flow_change": round(float(flows[key].sum() - baseline[key].sum()), 2),
+        } for key, label in POINTS.items()],
+    }
+
+
+def _signal_detour_plans(baseline, limits, before, signal, original):
+    candidates = [original] if all(amount > 0 for amount in original["quantities"].values()) else []
+    for response, order in product(SIGNAL_DETOUR_RESPONSES, (("detour", signal), (signal, "detour"))):
+        for share in DETOUR_BUDGET_SHARES:
+            if response == RESPONSE and order[0] == "detour" and share == 1.0:
+                continue
+            plan = _score_plan(baseline, limits, before, order, detour_share=share, response=response)
+            if all(amount > 0 for amount in plan["quantities"].values()):
+                plan["actions"] = ["detour", signal]
+                candidates.append(plan)
+
+    if not candidates:
+        return [original]
+    best = max(candidates, key=lambda plan: (plan["reduction"], plan["qualified"]))
+    eligible = [plan for plan in candidates if plan["qualified"]]
+    if not best["qualified"] and eligible:
+        return [best, max(eligible, key=lambda plan: plan["reduction"])]
+    return [best]
 
 
 def evaluate_merge_interventions(db, version, start, end):
@@ -98,23 +157,16 @@ def evaluate_merge_interventions(db, version, start, end):
     plans = []
     for detour, alert, signal in product((False, True), (False, True), (None, "green", "red")):
         actions = tuple(action for action in ("detour" if detour else None, "alert" if alert else None, signal) if action)
-        flows, pressure, quantities = _scenario(baseline, limits, actions)
-        after = pressure.sub(limits).clip(lower=0)
-        gains = before.sum() - after.sum()
-        # Exclude combinations that add pressure at any monitored point, even if others improve.
-        qualified = bool(gains.ge(-1e-9).all())
-        plans.append({
-            "actions": list(actions),
-            "qualified": qualified,
-            "reduction": round(float(gains.sum()), 2),
-            "quantities": {action: round(amount, 2) for action, amount in quantities.items()},
-            "points": [{
-                "key": key,
-                "label": label,
-                "before": round(float(before[key].sum()), 2),
-                "after": round(float(after[key].sum()), 2),
-                "flow_change": round(float(flows[key].sum() - baseline[key].sum()), 2),
-            } for key, label in POINTS.items()],
-        })
+        plan = _score_plan(baseline, limits, before, actions)
+        if detour and signal and not alert:
+            plans.extend(_signal_detour_plans(baseline, limits, before, signal, plan))
+        else:
+            plans.append(plan)
+    if not any(plan["quantities"].get("detour", 0) > 0 and plan["reduction"] > 0 for plan in plans):
+        # Measure the impact of crossing the receiver reference when it prevents a useful trial.
+        trial = _score_plan(baseline, limits, before, ("detour",), trial_only=True)
+        if trial["quantities"]["detour"] > 0:
+            index = next(i for i, plan in enumerate(plans) if plan["actions"] == ["detour"])
+            plans[index] = trial
     plans.sort(key=lambda plan: (not plan["qualified"], -plan["reduction"], len(plan["actions"])))
-    return {"plans": plans}
+    return {"plans": plans, "signal_detour_response_percentages": [round(value * 100) for value in SIGNAL_DETOUR_RESPONSES]}
