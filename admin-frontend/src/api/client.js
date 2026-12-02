@@ -79,6 +79,10 @@ export async function fetchPredictionCompare(params) {
   return getCached("/api/prediction/compare", { ...params, dataset_version: DATASET_VERSION }, 5 * 60 * 1000);
 }
 
+export function fetchPredictionBlend(params) {
+  return getCached("/api/prediction/blend", { ...params, dataset_version: DATASET_VERSION }, 5 * 60 * 1000);
+}
+
 export async function postUserAlert(payload) {
   const { data } = await api.post("/api/user-alerts", payload);
   return data;
@@ -91,6 +95,11 @@ export async function fetchMergeScenario(params, signal) {
 
 export async function fetchMergeInterventions(params, signal) {
   const { data } = await api.get("/api/merge-interventions", { params, signal });
+  return data;
+}
+
+export async function fetchTrafficPropagation(params, signal) {
+  const { data } = await api.get("/api/traffic-propagation", { params, signal });
   return data;
 }
 

@@ -5,6 +5,7 @@ import { buildInterventionAdvice, buildInterventionPlan } from "./adminModel";
 import { regionalDetourLabel } from "./RegionalDetourAssessment";
 import MergeInterventionComparison from "./MergeInterventionComparison";
 import InterventionObservation from "./InterventionObservation";
+import TrafficPropagation from "./TrafficPropagation";
 
 export default function InterventionPanel({
   range, targets, selectedId, onSelect, flowStatus, detourLoading, onOpenDetour, onOpenObservation,
@@ -47,6 +48,7 @@ export default function InterventionPanel({
       <div className="panel-head"><h2 id="intervention-title">干预建议</h2></div>
       <div className="intervention-strategies" ref={comparisonRef}>
         <MergeInterventionComparison range={range} signalOption={signalOption} />
+        <TrafficPropagation range={range} />
       </div>
       {!target ? (
         <div className="empty-card" role="status">

@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
+from statistics import median
 from threading import Lock
 from typing import Dict, Iterable, List, Optional, Tuple
 
@@ -21,6 +22,7 @@ from app.schemas import (
     DirectionRoute,
     DirectionFlow,
     IntersectionPoint,
+    PredictionBlendPoint,
     PredictionComparePoint,
     PredictionCompareSummary,
     PredictionOption,
@@ -613,6 +615,49 @@ def get_versioned_prediction_data(version: str, time_range: Optional[str], road_
     if not predicted:
         raise ValueError("Prediction model is unavailable or the required traffic history is incomplete.")
     return [PredictionRecord(timestamp=t, site_name=site, approach=_DIRECTION_NAMES.get(code, code), predicted_vehicle_count=n) for t, n in predicted]
+
+
+@ttl_cache(seconds=300, maxsize=512)
+def get_versioned_prediction_blend(version: str, time_range: str, road_name: str, direction: str) -> list[PredictionBlendPoint]:
+    from ml.versioned_inference import load_version_model
+
+    predicted = get_versioned_prediction_data(version, time_range, road_name, direction)
+    _, metadata = load_version_model(version)
+    anchor = predicted[0].timestamp
+    cutoff = min(anchor, datetime.fromisoformat(metadata["split"]["train_end"]))
+    code = next((key for key, name in _DIRECTION_NAMES.items() if name == direction), direction)
+    with SessionLocal() as db:
+        rows = db.execute(text(
+            "SELECT timestamp, flow_5min FROM traffic_approach_observation "
+            "WHERE dataset_version=:version AND site_name=:site AND direction=:direction "
+            "AND timestamp<=:cutoff AND data_valid_flag=1 AND flow_5min IS NOT NULL"
+        ), {"version": version, "site": predicted[0].site_name, "direction": code,
+            "cutoff": cutoff.isoformat(sep=" ")})
+        observations = {datetime.fromisoformat(timestamp): flow for timestamp, flow in rows}
+
+    samples = [[] for _ in predicted]
+    for origin in observations:
+        if origin.time() != anchor.time() or (origin.weekday() < 5) != (anchor.weekday() < 5):
+            continue
+        pairs = [(observations.get(origin + timedelta(minutes=10 * index + 5)),
+                  observations.get(origin + timedelta(minutes=10 * index + 10)))
+                 for index in range(len(predicted))]
+        if any(a is None or b is None for a, b in pairs):
+            continue
+        for bucket, (a, b) in zip(samples, pairs):
+            bucket.append(round((a + b) / 2))
+    if not samples[0]:
+        raise ValueError("该时点之前缺少完整的同类时段观测，无法生成融合对照。")
+
+    result = []
+    for point, bucket in zip(predicted, samples):
+        historical = round(median(bucket))
+        result.append(PredictionBlendPoint(
+            timestamp=point.timestamp,
+            historical_median=historical,
+            blended_vehicle_count=round((point.predicted_vehicle_count + historical) / 2),
+        ))
+    return result
 
 
 def get_versioned_prediction_compare(version: str, time_range: str, road_name: str, direction: str) -> PredictionCompareSummary:

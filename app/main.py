@@ -10,6 +10,7 @@ from app.db import get_db, init_db
 from app.intervention_assessment import assess_signal_adjustment, get_historical_associations
 from app.merge_intervention import evaluate_merge_interventions
 from app.merge_scenario import DEFAULT_RECEIVER, simulate_kangtian_detour, simulate_merge
+from app.traffic_propagation import simulate_traffic_propagation
 from ml.versioned_inference import VERSION
 from app.schemas import (
     AnalysisPoint,
@@ -17,6 +18,7 @@ from app.schemas import (
     DirectionRoute,
     DirectionFlow,
     IntersectionPoint,
+    PredictionBlendPoint,
     PredictionCompareSummary,
     PredictionMeta,
     PredictionOption,
@@ -42,6 +44,7 @@ from app.service import (
     get_versioned_data_range,
     get_versioned_direction_flows,
     get_versioned_prediction_data,
+    get_versioned_prediction_blend,
     get_versioned_prediction_compare,
     list_versioned_prediction_options,
     get_weather,
@@ -179,6 +182,14 @@ def prediction_compare(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.get("/api/prediction/blend", response_model=list[PredictionBlendPoint])
+def prediction_blend(time_range: str, road_name: str, direction: str, dataset_version: str = VERSION) -> list[PredictionBlendPoint]:
+    try:
+        return get_versioned_prediction_blend(dataset_version, time_range, road_name, direction)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.get("/api/weather", response_model=WeatherData)
 def weather(
     time_range: Optional[str] = Query(default=None, description="YYYY-MM-DD HH:MM[:SS]"),
@@ -283,6 +294,14 @@ def merge_interventions(start: datetime, end: datetime, db: Session = Depends(ge
         return evaluate_merge_interventions(db, VERSION, start, end)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=503, detail="本地缺少合流区下游观测文件。") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/traffic-propagation")
+def traffic_propagation(start: datetime, end: datetime, db: Session = Depends(get_db)) -> dict:
+    try:
+        return simulate_traffic_propagation(db, VERSION, start, end)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

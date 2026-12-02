@@ -67,7 +67,7 @@ export default function MergeInterventionComparison({ range, signalOption }) {
   return (
     <article className="intervention-plan" aria-label="合流区综合方案">
       <h3>合流区综合方案</h3>
-      <p>恒福路北向南情景。榜单按综合分排序，含改道的方案加 {detourBonus} 分。执行建议依据原始减压分和四个观测点每 5 分钟的压力变化。</p>
+      <p>恒福路北向南情景。榜单按减压得分排序，得分含改道策略权重。执行建议同时检查四个观测点每 5 分钟的压力变化。</p>
       <p className="intervention-message-scope">主线沿用实测值，匝道变化按情景假设估算。</p>
       {error ? (
         <>
@@ -77,13 +77,13 @@ export default function MergeInterventionComparison({ range, signalOption }) {
         </>
       ) : !result ? <p role="status">正在比较改道、提醒和信号情景…</p> : (
         <>
-          {recommendation && <p><strong>执行建议 · {recommendation.actions.map((action) => names[action]).join(" ＋ ") || "维持现状"}</strong>{recommendation.actions.length === 0 ? " · 未找到通过筛查的减压方案" : ` · 减压得分 ${format.format(recommendation.reduction)}`}</p>}
-          {signal && <p role="status">{names[signalOption]}单独试算 · 减压得分 {format.format(signal.reduction)}{!signal.qualified && ` · ${screeningLabel(signal)}`}{!displayedPlans.includes(signal) && " · 未列入下方六项"}</p>}
+          {recommendation && <p><strong>执行建议 · {recommendation.actions.map((action) => names[action]).join(" ＋ ") || "维持现状"}</strong>{recommendation.actions.length === 0 && " · 未找到通过筛查的减压方案"}</p>}
+          {signal && <p role="status">{names[signalOption]}单独试算{!signal.qualified && ` · ${screeningLabel(signal)}`}{!displayedPlans.includes(signal) && " · 未列入下方六项"}</p>}
           <ol className="intervention-ranking">
             {displayedPlans.map((plan) => (
               <li key={`${plan.actions.join("+") || "baseline"}:${plan.qualified}`} data-selected={plan === signal}>
-                <strong>{plan === leader && "最高综合分 · "}{plan.trial_only ? "改道对照" : plan.actions.map((action) => names[action]).join(" ＋ ") || "维持现状"}</strong>
-                <span>综合分 {format.format(rankingScore(plan))} · 减压得分 {format.format(plan.reduction)}{strategyBonus(plan) > 0 && ` · 改道加 ${strategyBonus(plan)} 分`}</span>
+                <strong>{plan === leader && "榜首 · "}{plan.trial_only ? "改道对照" : plan.actions.map((action) => names[action]).join(" ＋ ") || "维持现状"}</strong>
+                <span>减压得分 {format.format(rankingScore(plan))}</span>
                 {!plan.qualified && <span>未通过筛查 · {screeningLabel(plan)}</span>}
                 {isSignalDetour(plan) && plan.response_percent && <p>按每 5 分钟最多调整入口 {plan.response_percent}% 车流试算。</p>}
                 {plan.trial_only && <p>假设将恒福路北向南约 {format.format(plan.quantities.detour)} 辆车分流到康田路东向西，用于查看接收方向会增加多少压力。</p>}

@@ -42,7 +42,8 @@ def _references(bind, version, cutoff, modified):
     return pd.Series({**approach, **downstream})
 
 
-def _scenario(baseline, limits, actions, *, trial_only=False, detour_share=1.0, response=RESPONSE):
+def _scenario(baseline, limits, actions, *, trial_only=False, detour_share=1.0, response=RESPONSE,
+              ramp_lag_slots=1, reserved_slots=2):
     flows = baseline.copy()
     budget = baseline["source"].to_numpy() * response
     available = budget.copy()
@@ -52,12 +53,13 @@ def _scenario(baseline, limits, actions, *, trial_only=False, detour_share=1.0, 
     receiver = flows["receiver"].to_numpy(copy=True)
     ramp = flows["ramp"].to_numpy(copy=True)
     for action in actions:
-        for i in range(len(source) - 2):
+        for i in range(len(source) - max(reserved_slots, ramp_lag_slots + 1)):
             origin, destination = (i + 1, i) if action == "green" else (i, i + 1)
             if source[origin] <= limits["source"]:
                 continue
             # All approaches share the same per-bin response budget in a combination.
-            amount = min(available[origin], source[origin] - limits["source"], ramp[origin + 1] / RAMP_SHARE)
+            ramp_origin = origin + ramp_lag_slots
+            amount = min(available[origin], source[origin] - limits["source"], ramp[ramp_origin] / RAMP_SHARE)
             if action == "detour":
                 amount = min(amount, budget[origin] * detour_share)
                 if not trial_only:
@@ -66,11 +68,11 @@ def _scenario(baseline, limits, actions, *, trial_only=False, detour_share=1.0, 
             else:
                 # Shift arrivals or releases, preserving vehicles and tracking red-light holding.
                 source[destination] += amount
-                ramp[destination + 1] += amount * RAMP_SHARE
+                ramp[destination + ramp_lag_slots] += amount * RAMP_SHARE
                 if action == "red":
                     queue[origin] += amount
             source[origin] -= amount
-            ramp[origin + 1] -= amount * RAMP_SHARE
+            ramp[ramp_origin] -= amount * RAMP_SHARE
             available[origin] -= amount
             quantities[action] += amount
 
@@ -82,9 +84,11 @@ def _scenario(baseline, limits, actions, *, trial_only=False, detour_share=1.0, 
     return flows, pressure, quantities
 
 
-def _score_plan(baseline, limits, before, actions, *, trial_only=False, detour_share=1.0, response=RESPONSE):
+def _score_plan(baseline, limits, before, actions, **scenario_options):
+    trial_only = scenario_options.get("trial_only", False)
+    response = scenario_options.get("response", RESPONSE)
     flows, pressure, quantities = _scenario(
-        baseline, limits, actions, trial_only=trial_only, detour_share=detour_share, response=response,
+        baseline, limits, actions, **scenario_options,
     )
     after = pressure.sub(limits).clip(lower=0)
     pressure_change = after - before
@@ -117,13 +121,13 @@ def _score_plan(baseline, limits, before, actions, *, trial_only=False, detour_s
     }
 
 
-def _signal_detour_plans(baseline, limits, before, signal, original):
+def _signal_detour_plans(baseline, limits, before, signal, original, responses, **timing):
     candidates = [original] if all(amount > 0 for amount in original["quantities"].values()) else []
-    for response, order in product(SIGNAL_DETOUR_RESPONSES, (("detour", signal), (signal, "detour"))):
+    for response, order in product(responses, (("detour", signal), (signal, "detour"))):
         for share in DETOUR_BUDGET_SHARES:
             if response == RESPONSE and order[0] == "detour" and share == 1.0:
                 continue
-            plan = _score_plan(baseline, limits, before, order, detour_share=share, response=response)
+            plan = _score_plan(baseline, limits, before, order, detour_share=share, response=response, **timing)
             if all(amount > 0 for amount in plan["quantities"].values()):
                 plan["actions"] = ["detour", signal]
                 candidates.append(plan)
@@ -137,7 +141,8 @@ def _signal_detour_plans(baseline, limits, before, signal, original):
     return [best]
 
 
-def evaluate_merge_interventions(db, version, start, end):
+def evaluate_merge_interventions(db, version, start, end, *, responses=SIGNAL_DETOUR_RESPONSES,
+                                ramp_lag_slots=1, reserved_slots=2):
     if start.tzinfo or end.tzinfo or end <= start:
         raise ValueError("请选择有效的本地时间段。")
     first = pd.Timestamp(start).ceil("5min")
@@ -154,19 +159,20 @@ def evaluate_merge_interventions(db, version, start, end):
     if baseline.isna().any().any() or limits.isna().any():
         raise ValueError("该时段缺少完整观测或历史参考，请选择其他时段。")
     before = baseline.sub(limits).clip(lower=0)
+    timing = {"ramp_lag_slots": ramp_lag_slots, "reserved_slots": reserved_slots}
     plans = []
     for detour, alert, signal in product((False, True), (False, True), (None, "green", "red")):
         actions = tuple(action for action in ("detour" if detour else None, "alert" if alert else None, signal) if action)
-        plan = _score_plan(baseline, limits, before, actions)
+        plan = _score_plan(baseline, limits, before, actions, **timing)
         if detour and signal and not alert:
-            plans.extend(_signal_detour_plans(baseline, limits, before, signal, plan))
+            plans.extend(_signal_detour_plans(baseline, limits, before, signal, plan, responses, **timing))
         else:
             plans.append(plan)
     if not any(plan["quantities"].get("detour", 0) > 0 and plan["reduction"] > 0 for plan in plans):
         # Measure the impact of crossing the receiver reference when it prevents a useful trial.
-        trial = _score_plan(baseline, limits, before, ("detour",), trial_only=True)
+        trial = _score_plan(baseline, limits, before, ("detour",), trial_only=True, **timing)
         if trial["quantities"]["detour"] > 0:
             index = next(i for i, plan in enumerate(plans) if plan["actions"] == ["detour"])
             plans[index] = trial
     plans.sort(key=lambda plan: (not plan["qualified"], -plan["reduction"], len(plan["actions"])))
-    return {"plans": plans, "signal_detour_response_percentages": [round(value * 100) for value in SIGNAL_DETOUR_RESPONSES]}
+    return {"plans": plans, "signal_detour_response_percentages": [round(value * 100) for value in responses]}

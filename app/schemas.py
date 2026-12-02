@@ -29,6 +29,12 @@ class PredictionRecord(BaseModel):
     predicted_vehicle_count: int = Field(ge=0)
 
 
+class PredictionBlendPoint(BaseModel):
+    timestamp: datetime
+    historical_median: int = Field(ge=0)
+    blended_vehicle_count: int = Field(ge=0)
+
+
 class PredictionMeta(BaseModel):
     model_name: str
     model_type: str

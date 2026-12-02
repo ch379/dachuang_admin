@@ -30,6 +30,7 @@ import {
   fetchDirectionRoutes,
   fetchDirectionFlows,
   fetchPrediction,
+  fetchPredictionBlend,
   fetchPredictionCompare,
   fetchPredictionMeta,
   fetchPredictionOptions,
@@ -187,13 +188,17 @@ function PredictionTooltip({ active, payload, label }) {
 
   const history = payload.find((item) => item.dataKey === "history" && item.value != null);
   const predicted = payload.find((item) => item.dataKey === "predicted" && item.value != null);
+  const median = payload.find((item) => item.dataKey === "median" && item.value != null);
+  const blended = payload.find((item) => item.dataKey === "blended" && item.value != null);
 
-  if (!history && !predicted) return null;
+  if (!history && !predicted && !median && !blended) return null;
 
   return (
     <div className="prediction-tooltip">
       <div className="prediction-tooltip__time">{label}</div>
-      {predicted ? <div className="prediction-tooltip__row">预计：{predicted.value} 辆车</div> : null}
+      {predicted ? <div className="prediction-tooltip__row">现有预测：{predicted.value} 辆车</div> : null}
+      {median && <div className="prediction-tooltip__row">同期中位数：{median.value} 辆车</div>}
+      {blended && <div className="prediction-tooltip__row">融合预测：{blended.value} 辆车</div>}
       {history ? <div className="prediction-tooltip__row">历史：{history.value} 辆车</div> : null}
     </div>
   );
@@ -289,6 +294,8 @@ function App() {
   const [trafficRows, setTrafficRows] = useState([]);
   const [predictionRows, setPredictionRows] = useState([]);
   const [predictionCompare, setPredictionCompare] = useState(null);
+  const [showPredictionBlend, setShowPredictionBlend] = useState(false);
+  const [predictionBlend, setPredictionBlend] = useState(null);
   const [popupOpen, setPopupOpen] = useState(false);
   const [popupIntervalMode, setPopupIntervalMode] = useState("auto");
   const [popupAnalysis, setPopupAnalysis] = useState([]);
@@ -475,6 +482,24 @@ function App() {
     loadCompareData();
   }, [appliedRange.end, selectedSite, selectedDirection, loadedPredictionContext]);
 
+  const blendContext = appliedRange.end && selectedSite && selectedDirection
+    ? JSON.stringify([appliedRange.end, selectedSite, selectedDirection]) : "";
+  const currentBlend = showPredictionBlend && predictionBlend?.context === blendContext ? predictionBlend : null;
+
+  useEffect(() => {
+    if (!showPredictionBlend || !blendContext) return undefined;
+    let canceled = false;
+    fetchPredictionBlend({ time_range: toApiTime(appliedRange.end), road_name: selectedSite,
+      direction: selectedDirection }).then((rows) => {
+      if (!canceled) setPredictionBlend({ context: blendContext, rows });
+    }).catch((requestError) => {
+      if (canceled) return;
+      const detail = requestError.response?.data?.detail;
+      setPredictionBlend({ context: blendContext, error: typeof detail === "string" ? detail : "融合对照暂时无法加载。" });
+    });
+    return () => { canceled = true; };
+  }, [showPredictionBlend, blendContext, appliedRange.end, selectedSite, selectedDirection]);
+
   useEffect(() => {
     if (!popupOpen || !selectedSite || !selectedDirection || !appliedRange.start || !appliedRange.end) return;
 
@@ -519,8 +544,15 @@ function App() {
       loadedPredictionContext.direction,
       loadedPredictionContext.end
     );
-    return mergePredictionSeries(historyRows, predictionRows);
-  }, [trafficRows, predictionRows, loadedPredictionContext]);
+    const chart = mergePredictionSeries(historyRows, predictionRows);
+    if (!currentBlend?.rows || loadedPredictionContext.end !== appliedRange.end
+      || loadedPredictionContext.site !== selectedSite || loadedPredictionContext.direction !== selectedDirection) return chart;
+    const byTime = new Map(currentBlend.rows.map((row) => [new Date(row.timestamp).toISOString(), row]));
+    return chart.map((point) => {
+      const extra = byTime.get(point.timestamp);
+      return extra ? { ...point, median: extra.historical_median, blended: extra.blended_vehicle_count } : point;
+    });
+  }, [trafficRows, predictionRows, loadedPredictionContext, currentBlend, appliedRange.end, selectedSite, selectedDirection]);
   const reasons = useMemo(
     () => buildRiskReasons(selectedSummary, predictionStats),
     [selectedSummary, predictionStats]
@@ -1255,13 +1287,27 @@ function App() {
                     animationDuration={700}
                     animationEasing="ease-out"
                   />
+                  {currentBlend?.rows && <Line type="monotone" dataKey="median" stroke="#ffc969" strokeWidth={1.7}
+                    strokeDasharray="5 4" dot={false} isAnimationActive={false} />}
+                  {currentBlend?.rows && <Line type="monotone" dataKey="blended" stroke="#57efb2" strokeWidth={2.2}
+                    dot={false} isAnimationActive={false} />}
                 </AreaChart>
               </ResponsiveContainer>
             </div>
             <div className="prediction-legend">
               <span><i className="legend-line history" /> 当前已有数据</span>
-              <span><i className="legend-line forecast" /> 未来 1 小时预测</span>
+              <span><i className="legend-line forecast" /> {showPredictionBlend ? "现有预测" : "未来 1 小时预测"}</span>
+              {currentBlend?.rows && <><span><i className="legend-line median" /> 同期中位数</span>
+                <span><i className="legend-line blended" /> 融合预测</span></>}
             </div>
+            {blendContext && <div className="prediction-blend-control">
+              <label><input type="checkbox" checked={showPredictionBlend} onChange={(event) => {
+                setPredictionBlend(null);
+                setShowPredictionBlend(event.target.checked);
+              }} /> 对照融合预测（各占一半）</label>
+              {showPredictionBlend && (currentBlend?.error ? <p role="alert">{currentBlend.error}</p>
+                : !currentBlend ? <p role="status">正在生成对照…</p> : null)}
+            </div>}
 
             <div className="prediction-grid">
               <div className="prediction-grid__card prediction-grid__card--metric">
@@ -1277,7 +1323,7 @@ function App() {
                 <strong>{predictionStats.avg}</strong>
               </div>
             </div>
-            <div className="prediction-backtest-label">该时间点回看误差</div>
+            <div className="prediction-backtest-label">{showPredictionBlend ? "现有预测的回看误差" : "该时间点回看误差"}</div>
             <div className="prediction-grid prediction-grid--secondary">
               <div className="prediction-grid__card prediction-grid__card--wide">
                 <span>误差百分比</span>

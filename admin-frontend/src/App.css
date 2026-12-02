@@ -241,11 +241,16 @@ select option { color: #dcebf5; background: #0d1c2c; }
   from { opacity: .35; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
 }
-.prediction-legend { display: flex; gap: 14px; align-items: center; margin: -2px 0 10px; color: var(--muted); font-size: 11px; }
+.prediction-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: -2px 0 10px; color: var(--muted); font-size: 11px; }
 .prediction-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend-line { display: inline-block; width: 18px; height: 0; border-top: 2px solid; }
 .legend-line.history { border-color: #4f8cf7; }
 .legend-line.forecast { border-color: #8f9dff; }
+.legend-line.median { border-color: #ffc969; border-top-style: dashed; }
+.legend-line.blended { border-color: #57efb2; }
+.prediction-blend-control { margin: 0 0 10px; color: var(--muted); font-size: 12px; }
+.prediction-blend-control label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.prediction-blend-control p { margin: 4px 0 0; }
 .legend-line.intervention-before { border-color: #ff6b6b; }
 .legend-line.intervention-after { border-color: #57efb2; }
 .prediction-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: stretch; }
