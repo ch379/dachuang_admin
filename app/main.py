@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import get_db, init_db
 from app.intervention_assessment import assess_signal_adjustment, get_historical_associations
-from app.merge_intervention import evaluate_merge_interventions
+from app.merge_intervention import evaluate_network_interventions
 from app.merge_scenario import DEFAULT_RECEIVER, simulate_kangtian_detour, simulate_merge
 from app.traffic_propagation import simulate_traffic_propagation
 from ml.versioned_inference import VERSION
@@ -292,7 +292,7 @@ def kangtian_detour(
 @app.get("/api/merge-interventions")
 def merge_interventions(start: datetime, end: datetime, db: Session = Depends(get_db)) -> dict:
     try:
-        return evaluate_merge_interventions(db, VERSION, start, end)
+        return evaluate_network_interventions(db, VERSION, start, end)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=503, detail="本地缺少合流区下游观测文件。") from exc
     except ValueError as exc:

@@ -382,6 +382,9 @@ def list_intersections(db: Session, dataset_version: str = "旧版") -> List[Int
     data: List[IntersectionPoint] = []
     for name in sorted(names):
         lng, lat = anchors.get(name, known.get(name, (0.0, 0.0)))
+        if name == "星光大道北延申段":
+            # The workbook anchor is on the opposite carriageway.
+            lng, lat = known.get(name, (lng, lat))
         site = _versioned_road_name(name) if dataset_version != "旧版" else name
         data.append(IntersectionPoint(site_name=site, longitude=lng, latitude=lat))
     return data

@@ -1,115 +1,130 @@
-import { useEffect, useState } from "react";
-import { fetchMergeInterventions } from "./api/client";
+import { useEffect, useRef, useState } from "react";
+import { fetchMergeInterventions, postUserAlert } from "./api/client";
+import { toApiTime } from "./adminHelpers";
+import { planFormat, planName, planStatus } from "./InterventionPlanDetail";
+import { detourTripLabel } from "./detourRoutes";
+import DetourRecommendations from "./DetourRecommendations";
 
-const names = { alert: "车主错峰提醒", detour: "试行改道", green: "延长绿灯", red: "延长红灯" };
-const format = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
-const displayLimit = 6;
-const detourBonus = 12;
-const signalActions = ["green", "red"];
-
-function strategyBonus(plan) {
-  return plan.actions.includes("detour") ? detourBonus : 0;
-}
-
-function rankingScore(plan) {
-  return plan.reduction + strategyBonus(plan);
-}
-
-function hasTrialQuantities({ actions, quantities }) {
-  return actions.every((action) => quantities[action] > 0);
-}
-
-function isSignalDetour(plan) {
-  return plan.actions.length === 2 && plan.quantities.detour > 0
-    && signalActions.some((action) => plan.quantities[action] > 0);
-}
-
-function screeningLabel(plan) {
-  if (plan.qualified) return "";
-  if (plan.trial_only) return "接收方向压力对照 · 仅供试算";
-  if (plan.interval_checks?.length) return "有测点短时压力上升";
-  return plan.reduction <= 0 ? "总压力未下降" : "有测点压力上升";
-}
-
-function trialErrorMessage(error) {
-  if (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT") return "合流区试算请求超时，可以重试或缩短时段。";
-  if (!error.response) return "暂时连不上试算后端，请重试。";
-  if (error.response.status === 404) return "当前后端未提供合流区试算接口，请确认后端已更新。";
-  const detail = error.response.data?.detail;
-  if (typeof detail === "string") return detail;
-  return `合流区试算请求失败（HTTP ${error.response.status}），可以重试。`;
-}
-
-export default function MergeInterventionComparison({ range, signalOption, onBaselineOnly }) {
+export default function MergeInterventionComparison({ range, selectedPlan, onSelectPlan, onBaselineOnly }) {
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [publications, setPublications] = useState({});
+  const pending = useRef(new Set());
   const { start, end } = range;
 
   useEffect(() => {
     if (!start || !end) return undefined;
     const controller = new AbortController();
-    setResult(null);
     setError("");
     fetchMergeInterventions({ start, end }, controller.signal).then((data) => {
-      if (!controller.signal.aborted) {
-        setResult(data);
-        const availablePlans = (data.plans || []).filter(hasTrialQuantities);
-        onBaselineOnly(availablePlans.length === 1 && availablePlans[0].actions.length === 0);
-      }
+      if (controller.signal.aborted) return;
+      setResult(data);
+      onBaselineOnly(data.plans.length === 0);
     }).catch((requestError) => {
-      if (!controller.signal.aborted) setError(trialErrorMessage(requestError));
+      if (controller.signal.aborted) return;
+      const detail = requestError.response?.data?.detail;
+      setError(typeof detail === "string" ? detail : "合流区试算暂时无法读取。");
     });
     return () => controller.abort();
   }, [start, end, attempt, onBaselineOnly]);
 
   if (!start || !end) return null;
-  const plans = result?.plans || [];
-  const displayedPlans = plans.filter(hasTrialQuantities)
-    .sort((a, b) => rankingScore(b) - rankingScore(a) || Number(isSignalDetour(b)) - Number(isSignalDetour(a)))
-    .slice(0, displayLimit);
-  const leader = displayedPlans[0];
-  const signal = plans.find(({ actions }) => actions.length === 1 && actions[0] === signalOption);
+  const plans = result?.plans.slice(0, 6) || [];
+
+  async function publish(plan, key) {
+    if (pending.current.has(key) || publications[key] === "sent") return;
+    pending.current.add(key);
+    setPublications((current) => ({ ...current, [key]: "sending" }));
+    const source = plan.source;
+    const detour = plan.actions.includes("detour");
+    const alert = plan.actions.includes("alert");
+    const advice = [
+      detour && "前往康田路方向的车辆可留意绕行建议，请以现场标志为准。",
+      alert && "可考虑错峰出发。",
+    ].filter(Boolean).join("");
+    try {
+      await postUserAlert({
+        title: detour ? "绕行建议" : "错峰提醒",
+        message: `相似时段出行时，${source.site_name}${source.direction}车流压力偏高。${advice}`,
+        site_name: source.site_name,
+        direction: source.direction,
+        start_time: toApiTime(start),
+        end_time: toApiTime(end),
+        action_label: detour ? "绕行建议" : "错峰提醒",
+      });
+      setPublications((current) => ({ ...current, [key]: "sent" }));
+    } catch {
+      setPublications((current) => ({ ...current, [key]: "error" }));
+    } finally {
+      pending.current.delete(key);
+    }
+  }
+
+  function selectPlan(plan, options) {
+    onSelectPlan({
+      plan, source: plan.source, detourReceiver: plan.detour_receiver,
+      northExtension: result.north_extension_observation, ...options,
+    });
+  }
+
+  function renderPlan(plan) {
+    const { source } = plan;
+    const key = `${source.site_name}|${source.direction}|${plan.actions.join("+")}|${plan.qualified}`;
+    const detour = plan.actions.includes("detour");
+    const trip = detour ? detourTripLabel(plan.route_key) : "";
+    const canPublish = plan.qualified && !plan.trial_only && (detour || plan.actions.includes("alert"));
+    const signal = plan.actions.some((action) => action === "green" || action === "red");
+    return (
+      <li key={key} data-selected={selectedPlan?.plan === plan}>
+        <button type="button" className="merge-plan-card" aria-pressed={selectedPlan?.plan === plan}
+          onClick={() => selectPlan(plan)}>
+          <span>{source.site_name} · {source.direction}</span>
+          <strong>{planName(plan)}</strong>
+          <span>{trip || (plan.scope === "merge" ? "合流区试算" : "本方向试算")}</span>
+          <span className="merge-plan-card__metrics">
+            <span>减压得分 <b>{planFormat.format(plan.reduction)}</b></span>
+            <span data-qualified={plan.qualified}>{planStatus(plan)}</span>
+          </span>
+        </button>
+        {(canPublish || signal) && (
+          <div className="merge-plan-card__actions">
+            {canPublish && <button type="button" className="intervention-assessment__button"
+              disabled={["sent", "sending"].includes(publications[key])} onClick={() => publish(plan, key)}>
+              {{ sending: "发布中…", sent: "已发布", error: "重试发布" }[publications[key]]
+                || (detour ? "发布绕行建议" : "发布提醒")}
+            </button>}
+            {signal && <button type="button" className="intervention-assessment__button"
+              onClick={() => selectPlan(plan, { showSignal: true })}>查看配时建议</button>}
+          </div>
+        )}
+      </li>
+    );
+  }
+
   return (
-    <article className="intervention-plan" aria-label="合流区综合方案">
-      <h3>合流区综合方案</h3>
-      <p className="intervention-message-scope">主线沿用实测值，匝道变化按情景假设估算。</p>
-      {error ? (
-        <>
-          <p role="alert">{error}</p>
-          <button type="button" className="intervention-assessment__button"
-            onClick={() => setAttempt((previous) => previous + 1)}>重新试算</button>
-        </>
-      ) : !result ? <p role="status">正在比较改道、提醒和信号情景…</p> : (
-        <>
-          {signal && <p role="status">{names[signalOption]}单独试算{!signal.qualified && ` · ${screeningLabel(signal)}`}{!displayedPlans.includes(signal) && " · 未列入下方六项"}</p>}
-          <ol className="intervention-ranking">
-            {displayedPlans.map((plan) => (
-              <li key={`${plan.actions.join("+") || "baseline"}:${plan.qualified}`} data-selected={plan === signal}>
-                <strong>{plan === leader && "榜首 · "}{plan.trial_only ? "改道对照" : plan.actions.map((action) => names[action]).join(" ＋ ") || "维持现状"}</strong>
-                <span>减压得分 {format.format(rankingScore(plan))}</span>
-                {!plan.qualified && <span>未通过筛查 · {screeningLabel(plan)}</span>}
-                {isSignalDetour(plan) && plan.response_percent && <p>按每 5 分钟最多调整入口 {plan.response_percent}% 车流试算。</p>}
-                {plan.trial_only && <p>假设将恒福路北向南约 {format.format(plan.quantities.detour)} 辆车分流到康田路东向西，用于查看接收方向会增加多少压力。</p>}
-                <details open={plan === leader || plan === signal || undefined}>
-                  <summary>查看各点试算前后</summary>
-                  <ul>
-                    {plan.points.map((point) => (
-                      <li key={point.key}>{point.label} · 超线量 {format.format(point.before)} → {format.format(point.after)} 辆</li>
-                    ))}
-                  </ul>
-                  {plan.interval_checks?.map((check) => (
-                    <p key={check.point}>{check.point}有 {check.worse_intervals} 个 5 分钟区间超线量增加，最大增幅为 {format.format(check.max_increase)} 辆（{check.worst_at.replace("T", " ").slice(0, 16)}）。</p>
-                  ))}
-                  {!plan.trial_only && plan.actions.length > 0 && (
-                    <p>{plan.actions.map((action) => `${names[action]}涉及约 ${format.format(plan.quantities[action])} 辆`).join(" · ")}</p>
-                  )}
-                </details>
-              </li>
-            ))}
-          </ol>
-        </>
-      )}
-    </article>
+    <>
+      <article aria-label="合流区综合方案">
+        <h3>合流区综合方案</h3>
+        {error ? (
+          <>
+            <p role="alert">{error}</p>
+            <button type="button" className="intervention-assessment__button"
+              onClick={() => setAttempt((previous) => previous + 1)}>重新试算</button>
+          </>
+        ) : !result ? <p role="status">正在评估各路口方向…</p> : (
+          <>
+            <p className="intervention-message-scope">
+              已评估 {new Set(result.evaluated_sources.map(({ site_name }) => site_name)).size} 个路口 · {result.evaluated_sources.length}/{result.available_sources} 个方向
+            </p>
+            {plans.length ? <ol className="merge-plan-list">{plans.map(renderPlan)}</ol> : <p>维持现状</p>}
+          </>
+        )}
+      </article>
+      {!error && <DetourRecommendations plans={plans}
+        selectedPlan={selectedPlan?.view === "detour" ? selectedPlan.plan : null}
+        onSelect={(plan) => selectPlan(plan, { view: "detour" })}
+        onClose={() => onSelectPlan(null)} />}
+    </>
   );
 }

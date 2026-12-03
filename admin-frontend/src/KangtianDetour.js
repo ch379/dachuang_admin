@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { fetchKangtianDetour } from "./api/client";
 import RegionalDetourAssessment from "./RegionalDetourAssessment";
+import DetourFlowChart from "./DetourFlowChart";
 
 const countersByRoute = {
   "kangtian-eastbound": [
@@ -58,8 +58,6 @@ export default function KangtianDetour({ start, end, route, initialResult }) {
 
   const decision = result?.decision;
   const hasTrial = decision?.eligible_intervals > 0;
-  const plottedValues = (result?.timeline || []).flatMap((point) => counters.map(({ key }) => Math.abs(Number(point[key]) || 0)));
-  const chartExtent = Math.max(vehicles === "" ? 0 : Number(vehicles), ...plottedValues, 1);
 
   return (
     <>
@@ -105,32 +103,9 @@ export default function KangtianDetour({ start, end, route, initialResult }) {
               })}
             </tbody>
           </table>
-          <div className="detour-chart" aria-label="各观测方向每五分钟的车辆增减">
-            <strong className="detour-chart__title">各观测方向车流变化 · 每 5 分钟</strong>
-            <ResponsiveContainer width="100%" height={155}>
-              <BarChart data={result.timeline} margin={{ top: 6, right: 6, left: -24, bottom: 0 }}>
-                <CartesianGrid stroke="#294453" vertical={false} />
-                <XAxis dataKey="timestamp" tickFormatter={timeLabel} tick={{ fill: "#a8bfce", fontSize: 9 }} minTickGap={20} />
-                <YAxis allowDecimals={false} domain={[-chartExtent, chartExtent]} tick={{ fill: "#a8bfce", fontSize: 10 }} />
-                <ReferenceLine y={0} stroke="#627986" />
-                <Tooltip labelFormatter={timeLabel} formatter={(value, name) => [`${value > 0 ? "+" : ""}${value} 辆`, name]} />
-                {counters.map(({ key, name, color }) => (
-                  <Bar
-                    key={key}
-                    dataKey={key}
-                    name={name}
-                    fill={color}
-                    barSize={3}
-                    isAnimationActive={false}
-                    shape={({ x, y, width, height, value }) => value === 0
-                      ? <line x1={x + width / 2} x2={x + width / 2} y1={y - 2} y2={y + 2} stroke={color} strokeWidth={1} />
-                      : <rect x={x} y={Math.min(y, y + height)} width={width} height={Math.abs(height)} fill={color} />}
-                  />
-                ))}
-              </BarChart>
-            </ResponsiveContainer>
-            {!hasTrial && <p className="detour-chart__empty">当前没有符合条件的区间，图中各方向变化为 0。</p>}
-          </div>
+          <DetourFlowChart counters={counters} timeline={result.timeline} timeLabel={timeLabel}
+            minimumExtent={Math.max(1, Number(vehicles))} />
+          {!hasTrial && <p className="detour-chart__empty">当前没有符合条件的区间，图中各方向变化为 0。</p>}
         </>
       )}
       {!conditional && <p className="detour-note">沿用地图时段。按图示路线估算车辆增减，检测线对应关系仍待现场核实。</p>}

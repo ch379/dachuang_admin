@@ -1,12 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import InterventionPanel from "./InterventionPanel";
-import useDetourEvaluations from "./useDetourEvaluations";
 import InterventionAssessment from "./InterventionAssessment";
-import KangtianDetour from "./KangtianDetour";
-import DetourRecommendations from "./DetourRecommendations";
-import kangtianRoutes from "./diversionRoutes.json";
-import xingfengRoutes from "./xingfengDiversionRoutes.json";
-import hengfuRoutes from "./hengfuDiversionRoutes.json";
+import InterventionPlanDetail from "./InterventionPlanDetail";
+import { DIVERSION_OPTIONS, DIVERSION_SITES, detourTripLabel } from "./detourRoutes";
 import AMapLoader from "@amap/amap-jsapi-loader";
 import {
   Area,
@@ -54,10 +50,7 @@ import {
   toApiTime,
   toInputTime,
 } from "./adminHelpers";
-import {
-  buildInterventionTargets,
-  buildRiskReasons,
-} from "./adminModel";
+import { buildRiskReasons } from "./adminModel";
 import "./App.css";
 import { FLOW_COLORS, flowDescription } from "./trafficMap";
 
@@ -229,41 +222,6 @@ function PopupChartTooltip({ active, payload, label }) {
   );
 }
 
-const DIVERSION_SITES = {
-  kangtian: "康田路",
-  xingfeng: "星峰路",
-  hengfu: "恒福路",
-};
-const DIVERSION_OPTIONS = {
-  "kangtian-xingfeng": {
-    simulation: "kangtian-eastbound",
-    paths: kangtianRoutes,
-  },
-  "xingfeng-kangtian": {
-    simulation: "xingfeng-westbound",
-    paths: xingfengRoutes,
-  },
-  "kangtian-hengfu": {
-    trip: "康田路至恒福路",
-    paths: hengfuRoutes["kangtian-hengfu"],
-    roads: ["经星峰路、星光大道", "经康田路、星光大道掉头"],
-  },
-  "hengfu-kangtian": {
-    trip: "恒福路至康田路",
-    paths: hengfuRoutes["hengfu-kangtian"],
-    roads: ["经星光大道、星峰路，直达康田路", "经星光大道掉头、康田路"],
-  },
-  "xingfeng-hengfu": {
-    trip: "星峰路至恒福路",
-    paths: hengfuRoutes["xingfeng-hengfu"],
-    roads: ["经星光大道", "经康田路、星光大道掉头"],
-  },
-  "hengfu-xingfeng": {
-    trip: "恒福路至星峰路",
-    paths: hengfuRoutes["hengfu-xingfeng"],
-    roads: ["经星光大道，直达星峰路", "经星光大道掉头、康田路"],
-  },
-};
 function App() {
   const [amapKey, setAmapKey] = useState("");
   const [intersections, setIntersections] = useState([]);
@@ -276,9 +234,6 @@ function App() {
   const [startInput, setStartInput] = useState("");
   const [endInput, setEndInput] = useState("");
   const [appliedRange, setAppliedRange] = useState({ start: "", end: "" });
-  const { evaluations, loading: detourLoading } = useDetourEvaluations(appliedRange);
-  const flowStatus = !appliedRange.start ? "idle"
-    : loadedFlows?.range !== appliedRange ? "loading" : loadedFlows.status;
   const directionFlows = loadedFlows?.range === appliedRange ? loadedFlows.rows : EMPTY_FLOWS;
   const [timeOpen, setTimeOpen] = useState(false);
   const [activeTimeField, setActiveTimeField] = useState("start");
@@ -297,26 +252,19 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [compareLoading, setCompareLoading] = useState(false);
   const [error, setError] = useState("");
-  const [selectedInterventionTargetId, setSelectedInterventionTargetId] = useState("");
   const [showInterventionAssessment, setShowInterventionAssessment] = useState(false);
   const [observationSource, setObservationSource] = useState("approach:星峰路—康田路交叉口|W2E");
   const [observationTarget, setObservationTarget] = useState("stream:S01");
   const observationSectionRef = useRef(null);
-  const [showDetour, setShowDetour] = useState(false);
-  const [selectedDetourKey, setSelectedDetourKey] = useState("");
-  const [maintainCurrentRange, setMaintainCurrentRange] = useState(null);
-  const maintainCurrent = maintainCurrentRange === appliedRange;
+  const [planSelection, setPlanSelection] = useState(null);
+  const planDetailRef = useRef(null);
+  const selectedMergePlan = planSelection?.range === appliedRange ? planSelection : null;
   const handleBaselineOnly = useCallback((isBaselineOnly) => {
-    setMaintainCurrentRange(isBaselineOnly ? appliedRange : null);
-    if (isBaselineOnly) {
-      setShowDetour(false);
-      setSelectedDetourKey("");
-      setShowInterventionAssessment(true);
-    }
-  }, [appliedRange]);
-  const [detourOrigin, detourDestination] = selectedDetourKey.split("-");
-  const detourOption = DIVERSION_OPTIONS[selectedDetourKey];
-  const detourPaths = detourOption?.paths;
+    if (isBaselineOnly) setShowInterventionAssessment(true);
+  }, []);
+  const mapDetourKey = selectedMergePlan?.plan.actions.includes("detour") ? selectedMergePlan.plan.route_key : "";
+  const mapDetourPaths = DIVERSION_OPTIONS[mapDetourKey]?.paths;
+  const [mapDetourOrigin, mapDetourDestination] = mapDetourPaths ? mapDetourKey.split("-") : [];
   const [loadedPredictionContext, setLoadedPredictionContext] = useState({
     end: "",
     site: "",
@@ -394,9 +342,9 @@ function App() {
       start_time: toApiTime(appliedRange.start),
       end_time: toApiTime(appliedRange.end),
     }).then((rows) => {
-      if (!canceled) setLoadedFlows({ range: appliedRange, rows, status: "ready" });
+      if (!canceled) setLoadedFlows({ range: appliedRange, rows });
     }).catch(() => {
-      if (!canceled) setLoadedFlows({ range: appliedRange, rows: EMPTY_FLOWS, status: "error" });
+      if (!canceled) setLoadedFlows({ range: appliedRange, rows: EMPTY_FLOWS });
     });
     return () => { canceled = true; };
   }, [appliedRange]);
@@ -531,10 +479,6 @@ function App() {
     () => buildSiteStats(trafficRows, predictionOptions, siteDirections).slice(0, 4),
     [trafficRows, predictionOptions, siteDirections]
   );
-  const interventionTargets = useMemo(
-    () => buildInterventionTargets(directionFlows, evaluations),
-    [directionFlows, evaluations]
-  );
   const selectedSummary = useMemo(
     () => siteStats.find((item) => item.siteName === selectedSite) || siteStats[0],
     [siteStats, selectedSite]
@@ -579,21 +523,6 @@ function App() {
     () => buildWeatherBadge(trafficRows, loadedPredictionContext.site, loadedPredictionContext.direction),
     [trafficRows, loadedPredictionContext]
   );
-  useEffect(() => {
-    setSelectedInterventionTargetId("");
-  }, [appliedRange.start, appliedRange.end]);
-
-  useEffect(() => {
-    setSelectedDetourKey("");
-  }, [appliedRange.start, appliedRange.end]);
-
-  useEffect(() => {
-    if (!selectedInterventionTargetId) return;
-    if (!interventionTargets.some((item) => item.id === selectedInterventionTargetId)) {
-      setSelectedInterventionTargetId("");
-    }
-  }, [interventionTargets, selectedInterventionTargetId]);
-
   useEffect(() => {
     if (!mapContainerRef.current || !intersections.length || !amapKey) return;
     let canceled = false;
@@ -705,10 +634,10 @@ function App() {
   }, [intersections, routes, directionFlows, siteDirections, selectedSite, selectedDirection, mapReady, predictionOptions, selectMapSite]);
 
   useEffect(() => {
-    if (!showDetour || !mapReady || !detourPaths) return;
+    if (!mapReady || !mapDetourPaths) return;
     const map = mapRef.current;
     const { Marker, Polyline } = AMapRef.current;
-    const lines = detourPaths.map((route) => new Polyline({
+    const lines = mapDetourPaths.map((route) => new Polyline({
       path: route.path,
       strokeColor: route.color,
       strokeWeight: route.id === "direct" ? 8 : 5,
@@ -720,10 +649,10 @@ function App() {
       zIndex: route.id === "direct" ? 106 : 108,
       bubble: true,
     }));
-    const [{ path }] = detourPaths;
+    const [{ path }] = mapDetourPaths;
     const endpoints = [
-      { position: path[0], role: "起点", site: detourOrigin },
-      { position: path[path.length - 1], role: "终点", site: detourDestination },
+      { position: path[0], role: "起点", site: mapDetourOrigin },
+      { position: path[path.length - 1], role: "终点", site: mapDetourDestination },
     ].map(({ position, role, site }) => new Marker({
       position,
       anchor: "bottom-center",
@@ -735,7 +664,11 @@ function App() {
     overlays.forEach((overlay) => overlay.setMap(map));
     map.setFitView(lines, false, [48, 40, 104, 40]);
     return () => overlays.forEach((overlay) => overlay.setMap(null));
-  }, [showDetour, mapReady, detourPaths, detourOrigin, detourDestination]);
+  }, [mapReady, mapDetourPaths, mapDetourOrigin, mapDetourDestination]);
+
+  useEffect(() => {
+    if (selectedMergePlan && selectedMergePlan.view !== "detour") planDetailRef.current?.scrollIntoView({ block: "nearest" });
+  }, [selectedMergePlan]);
 
   useEffect(() => {
     if (!popupOpen || !selectedSite || !mapRef.current || !popupRef.current || !mapContainerRef.current) {
@@ -856,14 +789,6 @@ function App() {
     setAppliedRange({ start: startInput, end: endInput });
     setPickerOpen(false);
     setTimeOpen(false);
-  }
-
-  function focusInterventionTarget(target) {
-    if (!target?.siteName || !target?.direction) return;
-    setSelectedInterventionTargetId(target.id);
-    setSelectedSite(target.siteName);
-    setSiteDirections((prev) => ({ ...prev, [target.siteName]: target.direction }));
-    setPopupOpen(false);
   }
 
   function resetMapView() {
@@ -1101,75 +1026,10 @@ function App() {
             <InterventionPanel
               key={`${appliedRange.start}|${appliedRange.end}`}
               range={appliedRange}
-              targets={interventionTargets}
-              selectedId={selectedInterventionTargetId}
-              onSelect={focusInterventionTarget}
-              flowStatus={flowStatus}
-              detourLoading={detourLoading}
               onBaselineOnly={handleBaselineOnly}
-              onOpenObservation={(target) => {
-                setObservationTarget(target);
-                setShowInterventionAssessment(true);
-                observationSectionRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-              }}
-              onOpenDetour={maintainCurrent ? undefined : (key) => {
-                setShowDetour(true);
-                setSelectedDetourKey(key);
-              }}
+              selectedPlan={selectedMergePlan}
+              onSelectPlan={(selection) => setPlanSelection(selection && { ...selection, range: appliedRange })}
             />
-
-            <section className="merge-scenario" aria-labelledby="diversion-title" hidden={maintainCurrent}>
-              <div className="panel-head">
-                <h2 id="diversion-title">改道情景</h2>
-              </div>
-              <button type="button" className="intervention-assessment__button"
-                aria-expanded={showDetour}
-                onClick={() => setShowDetour((value) => !value)}>
-                {showDetour ? "收起改道情景" : "查看改道方案"}
-              </button>
-              {showDetour && (
-                <div className="detour">
-                  <div className="detour-selection">
-                    <DetourRecommendations
-                      evaluations={evaluations}
-                      loading={detourLoading}
-                      selectedKey={selectedDetourKey}
-                      onSelect={setSelectedDetourKey}
-                    />
-                  </div>
-                  {selectedDetourKey && (
-                    <button type="button" className="intervention-assessment__button detour-clear"
-                      onClick={() => setSelectedDetourKey("")}>
-                      收起路线详情
-                    </button>
-                  )}
-                  {detourOption ? (
-                    <>
-                      <ul className="detour-routes" aria-label="地图路线图例">
-                        {detourPaths.map((route, index) => (
-                          <li key={route.id}>
-                            <i className={route.id === "detour" ? "detour-route-dashed" : ""} style={{ color: route.color }} />
-                            <span>
-                              {route.id === "detour" ? "绕行路线" : "原路线"}
-                              <small>{detourOption.roads?.[index] || route.label}</small>
-                            </span>
-                            <strong>{route.meters} 米</strong>
-                          </li>
-                        ))}
-                      </ul>
-                      {detourOption.simulation && appliedRange.start && appliedRange.end
-                        ? <KangtianDetour key={`${detourOption.simulation}|${appliedRange.start}|${appliedRange.end}`} route={detourOption.simulation}
-                            start={appliedRange.start} end={appliedRange.end}
-                            initialResult={evaluations.find(({ route }) => route === detourOption.simulation)?.result} />
-                        : <div className="detour-decision">
-                            <strong>{detourOption.simulation ? "选择地图时段开始试算" : "路线对比"}</strong>
-                            <p>{detourOption.trip}，地图展示路线长度和路径。需要掉头的路线仅作为路径参考，暂不进行车流试算。</p>
-                          </div>}
-                    </>
-                  ) : <p role="status">系统会根据顶部所选时间段自动评估已接入的改道方向。</p>}
-                </div>
-              )}
-            </section>
 
             <section ref={observationSectionRef} className="merge-scenario" aria-labelledby="intervention-assessment-title">
               <div className="panel-head">
@@ -1184,7 +1044,7 @@ function App() {
               >
                 {showInterventionAssessment ? "收起关联图" : "查看路口关联"}
               </button>
-              {showInterventionAssessment ? (
+              {showInterventionAssessment && (
                 <InterventionAssessment
                   start={appliedRange.start}
                   end={appliedRange.end}
@@ -1193,7 +1053,7 @@ function App() {
                   target={observationTarget}
                   onSelectTarget={setObservationTarget}
                 />
-              ) : null}
+              )}
             </section>
           </div>
         </aside>
@@ -1204,15 +1064,41 @@ function App() {
               <span className="map-reset-button__icon">◎</span>
             </button>
             <div ref={mapContainerRef} className="map-canvas" />
-            <div className={`traffic-legend${showDetour && detourPaths ? " traffic-legend--detour" : ""}`} title="按本方向历史5分钟车流的50%和80%分位分级，统计所选时段平均车流。">
-              <strong>时段车流</strong>
-              <span><i style={{ background: FLOW_COLORS.low }} />较低</span>
-              <span><i style={{ background: FLOW_COLORS.medium }} />中等</span>
-              <span><i style={{ background: FLOW_COLORS.high }} />较高</span>
-              <span><i style={{ background: FLOW_COLORS.unknown }} />无数据</span>
-              <small>各方向历史车流分级</small>
-            </div>
+            {mapDetourPaths ? (
+              <div className="traffic-legend traffic-legend--detour" aria-label="当前地图路线">
+                <strong>{detourTripLabel(mapDetourKey)}</strong>
+                {mapDetourPaths.map(({ id, color, meters }) => (
+                  <span key={id}><i className={id === "detour" ? "traffic-legend__dashed" : undefined}
+                    style={{ color }} />{id === "detour" ? "绕行路线" : "原路线"} · {meters} 米</span>
+                ))}
+              </div>
+            ) : (
+              <div className="traffic-legend" title="按本方向历史5分钟车流的50%和80%分位分级，统计所选时段平均车流。">
+                <strong>时段车流</strong>
+                <span><i style={{ background: FLOW_COLORS.low }} />较低</span>
+                <span><i style={{ background: FLOW_COLORS.medium }} />中等</span>
+                <span><i style={{ background: FLOW_COLORS.high }} />较高</span>
+                <span><i style={{ background: FLOW_COLORS.unknown }} />无数据</span>
+                <small>各方向历史车流分级</small>
+              </div>
+            )}
           </div>
+          {selectedMergePlan && selectedMergePlan.view !== "detour" && (
+            <div ref={planDetailRef}>
+              <InterventionPlanDetail
+                key={JSON.stringify([selectedMergePlan.source, selectedMergePlan.plan.actions, selectedMergePlan.plan.qualified])}
+                selection={selectedMergePlan}
+                onClose={() => setPlanSelection(null)}
+                onOpenHistory={(source) => {
+                  const direction = { 东向西: "E2W", 西向东: "W2E", 北向南: "N2S", 南向北: "S2N" }[source.direction];
+                  setObservationSource(`approach:${source.site_name}|${direction}`);
+                  setObservationTarget(selectedMergePlan.plan.scope === "merge" ? "stream:S03" : "");
+                  setShowInterventionAssessment(true);
+                  observationSectionRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+                }}
+              />
+            </div>
+          )}
         </section>
 
         <aside className="side-panel">

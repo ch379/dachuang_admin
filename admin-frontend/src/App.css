@@ -98,11 +98,6 @@ select option { color: #dcebf5; background: #0d1c2c; }
 .panel-head span, .frame-label { color: var(--muted); font-size: 11px; }
 
 .intervention-list, .log-list, .monitor-mini-list { display: grid; gap: 8px; }
-.intervention-focus { margin-bottom: 12px; padding: 10px 12px; background: rgba(8,24,41,.42); border: 1px solid rgba(116,198,255,.08); border-radius: 9px; }
-.intervention-focus__head { display: grid; gap: 3px; margin-bottom: 8px; }
-.intervention-focus__head strong { font-size: 12px; font-weight: 600; }
-.intervention-focus__head span { color: var(--muted); font-size: 10px; line-height: 1.4; }
-.intervention-focus__list { display: flex; flex-wrap: wrap; gap: 6px; }
 .focus-chip { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; max-width: 100%; padding: 6px 10px; color: var(--text); background: rgba(114,231,255,.08); border: 1px solid rgba(114,231,255,.12); border-radius: 999px; cursor: pointer; transition: background .18s ease, border-color .18s ease, box-shadow .18s ease, transform .18s ease; }
 .focus-chip:hover { background: rgba(114,231,255,.12); border-color: rgba(114,231,255,.22); transform: translateY(-1px); }
 .focus-chip.is-active { background: rgba(26,74,100,.74); border-color: rgba(114,231,255,.3); box-shadow: inset 0 0 0 1px rgba(114,231,255,.08), 0 8px 18px rgba(0,0,0,.14); }
@@ -112,10 +107,6 @@ select option { color: #dcebf5; background: #0d1c2c; }
 .intervention-target-picker > span { display: flex; justify-content: space-between; align-items: baseline; }
 .intervention-target-picker small { color: var(--muted); }
 .intervention-target-picker select { min-width: 0; width: 100%; padding: 7px 6px; color: var(--text); background: #102637; border: 1px solid #385469; border-radius: 5px; color-scheme: dark; font-size: 12px; }
-.intervention-evidence { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 12px; }
-.intervention-evidence div { display: grid; gap: 3px; padding: 8px; background: rgba(114,231,255,.06); border-radius: 5px; }
-.intervention-evidence :is(span, small) { color: var(--muted); font-size: 10px; }
-.intervention-evidence strong { color: #e4f7ff; font-size: 18px; font-variant-numeric: tabular-nums; }
 .intervention-strategies { display: grid; gap: 7px; }
 .intervention-strategies article { padding: 9px 10px; border: 1px solid rgba(116,198,255,.12); border-radius: 6px; background: rgba(8,24,41,.44); }
 .intervention-plan { border-color: rgba(54,201,210,.45) !important; background: linear-gradient(135deg, rgba(20,68,80,.5), rgba(8,24,41,.65)) !important; }
@@ -126,12 +117,39 @@ select option { color: #dcebf5; background: #0d1c2c; }
 .intervention-plan__top > div > strong { color: #e2f1f7; font-size: 11px; }
 .intervention-plan__signal { display: grid; gap: 4px; margin-top: 7px; padding: 8px; border-radius: 5px; background: rgba(7,20,32,.48); }
 .intervention-plan__signal small { color: #9bb4c9; font-size: 10px; line-height: 1.45; }
-.intervention-ranking { display: grid; gap: 6px; margin: 8px 0; padding-left: 21px; color: #d1e4ef; font-size: 11px; }
-.intervention-ranking > li { padding: 6px; border-bottom: 1px solid #294453; }
-.intervention-ranking > li > span { display: block; margin-top: 3px; color: #91e2c7; }
-.intervention-ranking > li[data-selected="true"] { background: #193a48; border-radius: 4px; }
-.intervention-ranking details { margin-top: 5px; }
-.intervention-focus { margin-top: 9px; }
+.merge-plan-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.merge-plan-list > li { border: 1px solid #29485b; border-radius: 7px; background: #102637; }
+.merge-plan-list > li[data-selected="true"] { border-color: #57cfe0; background: #12333f; }
+.merge-plan-card { display: grid; gap: 4px; width: 100%; padding: 8px; border: 0; border-radius: inherit; color: #e1eef6; background: transparent; text-align: left; font: inherit; cursor: pointer; }
+.merge-plan-card > span { color: #9bb4c9; font-size: 11px; }
+.merge-plan-card__metrics { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.merge-plan-card__metrics b, .merge-plan-card__metrics [data-qualified="true"] { color: #89e3c2; }
+.merge-plan-card__metrics [data-qualified="false"] { color: #f9c383; }
+.merge-plan-card__actions { padding: 0 8px 7px; display: flex; flex-wrap: wrap; gap: 4px; }
+.merge-plan-detail { color: #d8e9f4; font-size: 12px; }
+.merge-plan-detail .panel-head span, .merge-plan-detail small { color: #9bb4c9; }
+.merge-plan-detail__scale, .merge-plan-detail__footer, .merge-plan-detail__point { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; }
+.merge-plan-detail__scale { margin-bottom: 5px; color: #9bb4c9; }
+.merge-impact-row { width: 100%; display: grid; grid-template-columns: minmax(100px, 1fr) minmax(54px, 1fr) 48px; align-items: center; gap: 8px; padding: 7px; margin-bottom: 3px; border: 1px solid transparent; border-radius: 4px; color: inherit; background: #102637; font: inherit; text-align: left; cursor: pointer; }
+.merge-impact-row[aria-pressed="true"] { border-color: #3c9bad; }
+.merge-impact-row > b { text-align: right; }
+.merge-impact-row__pending { grid-column: 2 / -1; justify-self: end; color: #9bb4c9; }
+.merge-impact-row__track { position: relative; display: block; height: 8px; background: #081a27; }
+.merge-impact-row__track::after { content: ""; position: absolute; left: 50%; inset-block: -3px; width: 1px; background: #91adbd; }
+.merge-impact-row__track i { position: absolute; inset-block: 0; background: #42c9ab; }
+.merge-impact-row__track i.is-increase { background: #f28b74; }
+.merge-plan-detail__point { margin-top: 12px; }
+.merge-plan-detail__observations { margin-top: 8px; }
+.merge-plan-detail__observations > summary { color: #9bb4c9; cursor: pointer; }
+.merge-plan-detail__observations[open] > summary { margin-bottom: 5px; }
+.merge-plan-detail__baseline { color: #9bb4c9; }
+.merge-plan-detail__timing { display: grid; gap: 6px; margin: 10px 0; padding: 8px; border: 1px solid #29485b; border-radius: 6px; }
+.merge-plan-detail__timing p, .merge-plan-detail__timing ul { margin: 0; }
+.merge-plan-detail__timing ul { display: grid; gap: 4px; padding: 0; list-style: none; }
+.merge-plan-detail__timing li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; }
+.merge-plan-detail__timing time, .merge-plan-detail__timing details { color: #9bb4c9; }
+.merge-plan-detail__timing summary { cursor: pointer; }
+.merge-plan-detail__timing details p { margin-top: 6px; }
 .intervention-signal-options { display: flex; flex-wrap: wrap; gap: 6px; }
 .intervention-signal-options button[aria-pressed="true"] { border-color: #f3c56c; }
 .intervention-plan__signal > strong { color: #f3c56c; font-size: 11px; }
@@ -331,6 +349,8 @@ select option { color: #dcebf5; background: #0d1c2c; }
 .traffic-legend small { flex-basis: 100%; font-size: 10px; opacity: .7; }
 .traffic-legend { color: #dbeaf4; background: rgba(8,22,36,.94); border: 1px solid #294453; }
 .traffic-legend--detour { top: 12px; left: 12px; right: auto; bottom: auto; }
+.traffic-legend--detour i { background: currentColor; }
+.traffic-legend--detour i.traffic-legend__dashed { background: repeating-linear-gradient(to right, currentColor 0 6px, transparent 6px 9px); }
 .map-node { width: 14px; height: 14px; }
 .map-node__core { width: 7px; height: 7px; border: 2px solid #dbeaf4; box-shadow: 0 1px 5px rgba(0,0,0,.3); }
 .map-marker__label { font-size: 10px; bottom: 19px; padding: 3px 7px; }
@@ -401,6 +421,7 @@ select option { color: #dcebf5; background: #0d1c2c; }
 .detour-selection { display: block; }
 .detour-recommendations { display: grid; gap: 8px; }
 .detour-recommendation-card { display: grid; gap: 5px; width: 100%; padding: 11px; border: 1px solid #385469; border-radius: 6px; background: #102637; color: #d9edf8; text-align: left; cursor: pointer; }
+.intervention-strategies .detour-recommendation-card { margin-top: 0; }
 .detour-recommendation-card.is-active { border-color: #64caff; box-shadow: 0 0 0 1px #64caff inset; }
 .detour-recommendation-card__eyebrow { color: #7ce4d8; font-size: 11px; }
 .detour-recommendation-card strong { font-size: 15px; }
