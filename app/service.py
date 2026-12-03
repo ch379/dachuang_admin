@@ -497,6 +497,12 @@ def _versioned_flow_quantiles(version: str) -> pd.DataFrame:
     return frame.groupby(["site_name", "direction"])["flow_5min"].quantile([0.5, 0.8]).unstack()
 
 
+def make_direction_flow(site: str, direction: str, count: float, medium: float, high: float) -> DirectionFlow:
+    level = "high" if count >= high and count > 0 else "medium" if count >= medium and count > 0 else "low"
+    return DirectionFlow(site_name=site, direction=direction, average_count=count,
+                         medium_threshold=medium, high_threshold=high, level=level)
+
+
 def get_versioned_direction_flows(version: str, start_time: str, end_time: str) -> List[DirectionFlow]:
     require_dataset_version(version)
     start, end = normalize_ts(start_time), normalize_ts(end_time)
@@ -516,8 +522,7 @@ def get_versioned_direction_flows(version: str, start_time: str, end_time: str) 
         if count is None or (site, direction) not in quantiles.index:
             continue
         medium, high = float(quantiles.loc[(site, direction), 0.5]), float(quantiles.loc[(site, direction), 0.8])
-        level = "high" if count >= high and count > 0 else "medium" if count >= medium and count > 0 else "low"
-        result.append(DirectionFlow(site_name=site, direction=_DIRECTION_NAMES.get(direction, direction), average_count=float(count), medium_threshold=medium, high_threshold=high, level=level))
+        result.append(make_direction_flow(site, _DIRECTION_NAMES.get(direction, direction), float(count), medium, high))
     return result
 
 

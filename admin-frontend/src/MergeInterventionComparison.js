@@ -121,7 +121,7 @@ export default function MergeInterventionComparison({ range, selectedPlan, onSel
           </>
         )}
       </article>
-      {!error && <DetourRecommendations plans={plans}
+      {!error && result && <DetourRecommendations plans={plans} allPlans={result.plans}
         selectedPlan={selectedPlan?.view === "detour" ? selectedPlan.plan : null}
         onSelect={(plan) => selectPlan(plan, { view: "detour" })}
         onClose={() => onSelectPlan(null)} />}

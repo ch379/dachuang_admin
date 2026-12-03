@@ -25,6 +25,7 @@ import {
   fetchDataRange,
   fetchDirectionRoutes,
   fetchDirectionFlows,
+  fetchMergeObservationAnalysis,
   fetchPrediction,
   fetchPredictionBlend,
   fetchPredictionCompare,
@@ -55,6 +56,26 @@ import "./App.css";
 import { FLOW_COLORS, flowDescription } from "./trafficMap";
 
 const MAP_DEFAULT = { center: [106.506145, 29.639573], zoom: 16.7 };
+const MERGE_MAP_DIRECTION = "北向南";
+const MERGE_MAP_POINTS = {
+  mainline: {
+    label: "下穿主线",
+    position: [106.506745, 29.640113],
+    path: [
+      [106.506705, 29.640574], [106.506725, 29.640343], [106.506745, 29.640113],
+      [106.506785, 29.639882], [106.506835, 29.639647],
+    ],
+  },
+  ramp: {
+    label: "北向南匝道",
+    position: [106.506888, 29.637738],
+    path: [
+      [106.506979, 29.638125], [106.507011, 29.637953], [106.506888, 29.637738],
+      [106.506850, 29.637706], [106.506748, 29.637647],
+    ],
+  },
+};
+const MAINLINE_LANES = { S02: "车道 1", S01: "车道 2–3" };
 const EMPTY_FLOWS = [];
 const DEFAULT_START = "2025-09-02T00:00";
 const DEFAULT_END = "2025-09-02T01:00";
@@ -246,9 +267,12 @@ function App() {
   const [predictionCompare, setPredictionCompare] = useState(null);
   const [showPredictionBlend, setShowPredictionBlend] = useState(false);
   const [predictionBlend, setPredictionBlend] = useState(null);
-  const [popupOpen, setPopupOpen] = useState(false);
+  const [popupTarget, setPopupTarget] = useState(null);
+  const popupOpen = Boolean(popupTarget);
+  const mergePoint = MERGE_MAP_POINTS[popupTarget];
   const [popupIntervalMode, setPopupIntervalMode] = useState("auto");
-  const [popupAnalysis, setPopupAnalysis] = useState([]);
+  const [popupLane, setPopupLane] = useState("total");
+  const [popupResult, setPopupResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [compareLoading, setCompareLoading] = useState(false);
   const [error, setError] = useState("");
@@ -341,6 +365,7 @@ function App() {
     fetchDirectionFlows({
       start_time: toApiTime(appliedRange.start),
       end_time: toApiTime(appliedRange.end),
+      include_merge: true,
     }).then((rows) => {
       if (!canceled) setLoadedFlows({ range: appliedRange, rows });
     }).catch(() => {
@@ -454,26 +479,43 @@ function App() {
     return () => { canceled = true; };
   }, [showPredictionBlend, blendContext, appliedRange.end, selectedSite, selectedDirection]);
 
+  const popupSite = popupTarget === "intersection" ? selectedSite : "";
+  const popupDirection = popupSite ? selectedDirection : "";
+  const { start: popupStart, end: popupEnd } = appliedRange;
+  const popupInterval = !mergePoint && popupIntervalMode === "5" ? "auto" : popupIntervalMode;
+  const popupContext = JSON.stringify([popupTarget, popupSite, popupDirection, popupStart, popupEnd, popupInterval]);
   useEffect(() => {
-    if (!popupOpen || !selectedSite || !selectedDirection || !appliedRange.start || !appliedRange.end) return;
-
-    async function loadPopupData() {
-      try {
-        const data = await fetchAnalysis({
-          start_time: toApiTime(appliedRange.start),
-          end_time: toApiTime(appliedRange.end),
-          interval_minutes: resolveInterval(popupIntervalMode, appliedRange.start, appliedRange.end),
-          road_name: selectedSite,
-          direction: selectedDirection,
-        });
-        setPopupAnalysis(data || []);
-      } catch {
-        setPopupAnalysis([]);
+    if (!popupTarget || !popupStart || !popupEnd || (!mergePoint && !popupDirection)) return undefined;
+    const interval_minutes = resolveInterval(popupInterval, popupStart, popupEnd);
+    let canceled = false;
+    const request = mergePoint
+      ? fetchMergeObservationAnalysis({ point: popupTarget, start: popupStart, end: popupEnd, interval_minutes })
+      : fetchAnalysis({
+        start_time: toApiTime(popupStart), end_time: toApiTime(popupEnd),
+        interval_minutes, road_name: popupSite, direction: popupDirection,
+      });
+    request.then((data) => {
+      if (!canceled) setPopupResult({ context: popupContext, data });
+    }).catch((requestError) => {
+      if (!canceled) {
+        const detail = requestError.response?.data?.detail;
+        setPopupResult({ context: popupContext, error: typeof detail === "string" ? detail : "暂时无法读取实测数据。" });
       }
-    }
+    });
+    return () => { canceled = true; };
+  }, [popupTarget, mergePoint, popupSite, popupDirection, popupStart, popupEnd, popupInterval, popupContext]);
 
-    loadPopupData();
-  }, [popupOpen, popupIntervalMode, appliedRange, selectedSite, selectedDirection]);
+  const currentPopupResult = popupResult?.context === popupContext ? popupResult : null;
+  const popupData = currentPopupResult?.data;
+  const observationGroup = popupTarget === "mainline" ? popupLane : "S03";
+  const observedAvgVehicle = popupData?.averages?.[observationGroup];
+  const observedAvgSpeed = popupData?.avg_speed;
+  const popupAnalysis = useMemo(() => {
+    if (!mergePoint) return popupData || [];
+    return popupData?.series.map(({ bucket_start, counts, avg_speed }) => ({
+      bucket_start, vehicle_count: counts[observationGroup], avg_speed,
+    })) || [];
+  }, [mergePoint, popupData, observationGroup]);
 
   const siteStats = useMemo(
     () => buildSiteStats(trafficRows, predictionOptions, siteDirections).slice(0, 4),
@@ -507,16 +549,20 @@ function App() {
     () => buildRiskReasons(selectedSummary, predictionStats),
     [selectedSummary, predictionStats]
   );
-  const directionPieData = useMemo(
-    () => buildDirectionPie(trafficRows, selectedSite),
-    [trafficRows, selectedSite]
-  );
+  const directionPieData = useMemo(() => {
+    if (!mergePoint) return buildDirectionPie(trafficRows, selectedSite);
+    const groups = popupTarget === "mainline" ? MAINLINE_LANES : { S03: "北向南" };
+    return Object.entries(groups).flatMap(([key, name]) => {
+      const value = popupData?.totals[key];
+      return value == null ? [] : [{ name, value }];
+    });
+  }, [trafficRows, selectedSite, mergePoint, popupTarget, popupData]);
   const popupVehicleDomain = useMemo(
-    () => axisDomain((popupAnalysis || []).map((item) => Number(item.vehicle_count) || 0)),
+    () => axisDomain(popupAnalysis.map((item) => item.vehicle_count).filter(Number.isFinite)),
     [popupAnalysis]
   );
   const popupSpeedDomain = useMemo(
-    () => axisDomain((popupAnalysis || []).map((item) => Number(item.avg_speed) || 0)),
+    () => axisDomain(popupAnalysis.map((item) => item.avg_speed).filter(Number.isFinite)),
     [popupAnalysis]
   );
   const weather = useMemo(
@@ -579,9 +625,14 @@ function App() {
     const AMap = AMapRef.current;
     const flowMap = new Map(directionFlows.map((item) => [`${item.site_name}|${item.direction}`, item]));
 
-    intersections.forEach((site) => {
+    const observationPoints = Object.entries(MERGE_MAP_POINTS).map(([observation, { position, label, path }]) => ({
+      site_name: label, longitude: position[0], latitude: position[1], observation,
+      direction: MERGE_MAP_DIRECTION, path: path.map(([longitude, latitude]) => ({ longitude, latitude })),
+    }));
+    [...intersections, ...observationPoints].forEach((site) => {
       const siteName = site.site_name;
-      const siteDirection = siteDirections[siteName] || predictionOptions.find((item) => item.site_name === siteName)?.directions?.[0];
+      const siteDirection = site.direction || siteDirections[siteName]
+        || predictionOptions.find((item) => item.site_name === siteName)?.directions?.[0];
       const flow = flowMap.get(`${siteName}|${siteDirection}`);
       const color = FLOW_COLORS[flow?.level || "unknown"];
       const marker = new AMap.Marker({
@@ -597,14 +648,14 @@ function App() {
         `,
       });
       marker.on("click", () => {
-        selectMapSite(site.site_name);
-        setPopupOpen(true);
+        if (!site.observation) selectMapSite(siteName);
+        setPopupTarget(site.observation || "intersection");
       });
       marker.setMap(mapRef.current);
       overlaysRef.current.push(marker);
     });
 
-    routes.forEach((route) => {
+    [...routes, ...observationPoints].forEach((route) => {
       if (route.path.length < 2) return;
       const routeSite = route.site_name;
       const flow = flowMap.get(`${routeSite}|${route.direction}`);
@@ -621,8 +672,8 @@ function App() {
         extData: { site: routeSite, direction: route.direction, flow },
       });
       polyline.on("click", () => {
-        selectMapSite(route.site_name, route.direction);
-        setPopupOpen(true);
+        if (!route.observation) selectMapSite(routeSite, route.direction);
+        setPopupTarget(route.observation || "intersection");
       });
       polyline.on("mouseover", () => {
         mapContainerRef.current.title = `${route.site_name} · ${route.direction}\n${flowDescription(flow)}`;
@@ -671,16 +722,17 @@ function App() {
   }, [selectedMergePlan]);
 
   useEffect(() => {
-    if (!popupOpen || !selectedSite || !mapRef.current || !popupRef.current || !mapContainerRef.current) {
+    if (!popupOpen || !mapRef.current || !popupRef.current || !mapContainerRef.current) {
       setPopupBeam(null);
       return;
     }
 
     function updatePopupBeam() {
-      const site = intersections.find((item) => item.site_name === selectedSite);
-      if (!site || !mapRef.current || !popupRef.current || !mapContainerRef.current) return;
+      const site = intersections.find((item) => item.site_name === popupSite);
+      const position = mergePoint?.position || (site && [site.longitude, site.latitude]);
+      if (!position || !mapRef.current || !popupRef.current || !mapContainerRef.current) return;
 
-      const pixel = mapRef.current.lngLatToContainer([site.longitude, site.latitude]);
+      const pixel = mapRef.current.lngLatToContainer(position);
       const mapRect = mapContainerRef.current.getBoundingClientRect();
       const popupEl = popupRef.current;
       const popupRect = popupEl.getBoundingClientRect();
@@ -709,7 +761,7 @@ function App() {
       window.clearTimeout(timer);
       window.removeEventListener("resize", handleResize);
     };
-  }, [popupOpen, selectedSite, intersections, selectedDirection, popupAnalysis]);
+  }, [popupOpen, popupSite, mergePoint, intersections, popupAnalysis]);
 
   useEffect(() => {
     if (!mapRef.current || !mapRef.current.setStatus) return;
@@ -1266,17 +1318,19 @@ function App() {
         <div className="detail-popup" ref={popupRef}>
           <div className="detail-popup__head">
             <div className="detail-popup__title">
-              <strong>{selectedSite}</strong>
+              <strong>{mergePoint?.label || selectedSite}</strong>
             </div>
-            <button type="button" className="detail-popup__close" aria-label="关闭详情" onClick={() => setPopupOpen(false)}>
+            <button type="button" className="detail-popup__close" aria-label="关闭详情" onClick={() => setPopupTarget(null)}>
               ×
             </button>
           </div>
 
-          <div className="detail-popup__toolbar">
+          <div className={`detail-popup__toolbar${popupTarget === "mainline" ? " detail-popup__toolbar--lanes" : ""}`}>
             <label className="popup-control">
               <span>方向</span>
-              <select
+              {mergePoint ? (
+                <select value="北向南" disabled><option>北向南</option></select>
+              ) : <select
                 value={selectedDirection}
                 onChange={(event) =>
                   setSiteDirections((prev) => ({ ...prev, [selectedSite]: event.target.value }))
@@ -1287,11 +1341,12 @@ function App() {
                     {direction}
                   </option>
                 ))}
-              </select>
+              </select>}
             </label>
             <label className="popup-control">
               <span>时间颗粒度</span>
-              <select value={popupIntervalMode} onChange={(event) => setPopupIntervalMode(event.target.value)}>
+              <select value={popupInterval} onChange={(event) => setPopupIntervalMode(event.target.value)}>
+                {mergePoint && <option value={5}>5 分钟</option>}
                 {INTERVAL_OPTIONS.map((item) => (
                   <option key={item.value} value={item.value}>
                     {item.label}
@@ -1299,8 +1354,21 @@ function App() {
                 ))}
               </select>
             </label>
+            {popupTarget === "mainline" && (
+              <label className="popup-control">
+                <span>车道</span>
+                <select value={popupLane} onChange={(event) => setPopupLane(event.target.value)}>
+                  <option value="total">全部车道</option>
+                  {Object.entries(MAINLINE_LANES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select>
+              </label>
+            )}
           </div>
 
+          {mergePoint && !currentPopupResult && <p className="mini-chart__meta" role="status">正在读取实测数据…</p>}
+          {mergePoint && currentPopupResult?.error && <p role="alert">{currentPopupResult.error}</p>}
+          {mergePoint && popupData && observedAvgVehicle == null &&
+            <p className="mini-chart__meta" role="status">该时段暂无车流观测。</p>}
           <div className="detail-charts">
             <div className="mini-chart">
               <div className="mini-chart__head">
@@ -1317,13 +1385,17 @@ function App() {
               </ResponsiveContainer>
               <div className="mini-chart__meta">
                 <span className="mini-chart__dot" />
-                <span>平均车流量 {selectedSummary?.avgVehicle || 0} 辆</span>
+                <span>{mergePoint
+                  ? `平均车流量 ${observedAvgVehicle ?? "—"} 辆/5分钟`
+                  : `平均车流量 ${selectedSummary?.avgVehicle || 0} 辆`}</span>
               </div>
             </div>
 
             <div className="mini-chart">
               <div className="mini-chart__head">
-                <span>车速</span>
+                <span title={mergePoint ? "下穿主线与匝道原表共用这一车速序列" : undefined}>
+                  {mergePoint ? "参考车速" : "车速"}
+                </span>
               </div>
               <ResponsiveContainer width="100%" height={136}>
                 <LineChart data={popupAnalysis} margin={{ top: 4, right: 24, left: -28, bottom: 0 }}>
@@ -1336,13 +1408,15 @@ function App() {
               </ResponsiveContainer>
               <div className="mini-chart__meta">
                 <span className="mini-chart__dot" />
-                <span>平均车速 {selectedSummary?.avgSpeed || 0} km/h</span>
+                <span>{mergePoint
+                  ? `平均参考车速 ${observedAvgSpeed ?? "—"} km/h`
+                  : `平均车速 ${selectedSummary?.avgSpeed || 0} km/h`}</span>
               </div>
             </div>
           </div>
 
           <div className="wheel-block">
-            <span>方向车流分布</span>
+            <span>{popupTarget === "mainline" ? "车道车流分布" : "方向车流分布"}</span>
             <div className="wheel-layout">
               <ResponsiveContainer width="62%" height={124}>
                 <PieChart>

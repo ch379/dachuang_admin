@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -7,7 +7,13 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_db, init_db
-from app.intervention_assessment import assess_signal_adjustment, get_historical_associations
+from app.intervention_assessment import (
+    assess_signal_adjustment,
+    get_historical_associations,
+    get_merge_direction_flows,
+    get_merge_observation_analysis,
+    get_merge_observations,
+)
 from app.merge_intervention import evaluate_network_interventions
 from app.merge_scenario import DEFAULT_RECEIVER, simulate_kangtian_detour, simulate_merge
 from app.traffic_propagation import simulate_traffic_propagation
@@ -245,11 +251,15 @@ def direction_routes(dataset_version: str = Query(default="旧版")) -> List[Dir
 
 @app.get("/api/direction-flows", response_model=List[DirectionFlow])
 def direction_flows(
-    start_time: str, end_time: str, dataset_version: str = Query(default="旧版"), db: Session = Depends(get_db),
+    start_time: str, end_time: str, dataset_version: str = Query(default="旧版"),
+    include_merge: bool = False, db: Session = Depends(get_db),
 ) -> List[DirectionFlow]:
     try:
         if dataset_version != "旧版":
-            return get_versioned_direction_flows(dataset_version, start_time, end_time)
+            flows = get_versioned_direction_flows(dataset_version, start_time, end_time)
+            if include_merge and dataset_version == VERSION:
+                flows.extend(get_merge_direction_flows(start_time, end_time))
+            return flows
         return get_direction_flows(db, start_time, end_time)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -285,6 +295,27 @@ def kangtian_detour(
         raise HTTPException(status_code=400, detail="请选择在同一或下一个 5 分钟区间到达。")
     try:
         return simulate_kangtian_detour(db, VERSION, start, end, vehicles, arrival_minutes, route)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/merge-observations")
+def merge_observations(start: datetime, end: datetime) -> list[dict]:
+    try:
+        return get_merge_observations(start, end)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail="本地缺少合流区下游观测文件。") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/merge-observations/analysis")
+def merge_observation_analysis(point: Literal["mainline", "ramp"], start: datetime, end: datetime,
+                               interval_minutes: int = 10) -> dict:
+    try:
+        return get_merge_observation_analysis(point, start, end, interval_minutes)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail="本地缺少合流区下游观测文件。") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

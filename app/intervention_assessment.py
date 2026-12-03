@@ -7,7 +7,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.cache import ttl_cache
-from app.service import require_dataset_version
+from app.schemas import DirectionFlow
+from app.service import make_direction_flow, require_dataset_version
 from ml.dataset import DEFAULT_SPLIT
 
 
@@ -22,6 +23,10 @@ DOWNSTREAM_STREAMS = {
     "stream:S01": ("合流区主线车道 2–3", "S01"),
     "stream:S02": ("合流区主线车道 1", "S02"),
     "stream:S03": ("合流区北向南匝道", "S03"),
+}
+MERGE_OBSERVATION_GROUPS = {
+    "mainline": ("S02", "S01"),
+    "ramp": ("S03",),
 }
 
 
@@ -73,7 +78,7 @@ def _target_options(approaches: list[dict], source_site: str, include_streams: b
 @lru_cache(maxsize=1)
 def _downstream_observations(path: Path, modified: int) -> pd.DataFrame:
     frame = pd.read_csv(
-        path, usecols=["timestamp", "stream_id", "data_role", "vehicle_count"],
+        path, usecols=["timestamp", "stream_id", "data_role", "vehicle_count", "avg_speed_kmh"],
         parse_dates=["timestamp"],
     )
     frame = frame[
@@ -81,6 +86,83 @@ def _downstream_observations(path: Path, modified: int) -> pd.DataFrame:
         & frame["data_role"].eq("downstream_reference")
     ]
     return frame.dropna(subset=["vehicle_count"]).set_index(["stream_id", "timestamp"]).sort_index()
+
+
+def _merge_observation_times(start: datetime, end: datetime) -> pd.DatetimeIndex:
+    if start.tzinfo is not None or end.tzinfo is not None or end <= start:
+        raise ValueError("请选择有效的本地观测时段。")
+    times = pd.date_range(pd.Timestamp(start).ceil("5min"), pd.Timestamp(end).floor("5min"),
+                          freq="5min", inclusive="left")
+    if times.empty:
+        raise ValueError("所选时段至少需要一个完整的 5 分钟区间。")
+    return times
+
+
+def get_merge_observations(start: datetime, end: datetime) -> list[dict]:
+    times = _merge_observation_times(start, end)
+    observed = _downstream_observations(STREAM_FILE, STREAM_FILE.stat().st_mtime_ns)["vehicle_count"].unstack("stream_id")
+    observed = observed.reindex(index=times, columns=["S01", "S02", "S03"])
+    return [{
+        "key": key,
+        "vehicle_count": int(counts.sum()) if counts.notna().any() else None,
+        "valid_intervals": int(counts.count()),
+        "expected_intervals": len(times),
+    } for key, counts in observed.items()]
+
+
+@lru_cache(maxsize=1)
+def _merge_map_flow_history(path: Path, modified: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+    counts = _downstream_observations(path, modified)["vehicle_count"].unstack("stream_id")
+    mainline = list(MERGE_OBSERVATION_GROUPS["mainline"])
+    counts = counts.reindex(columns=[*mainline, "S03"])
+    history = pd.DataFrame({
+        "下穿主线": counts[mainline].sum(axis=1, min_count=len(mainline)),
+        "北向南匝道": counts["S03"],
+    })
+    return history, history.quantile([0.5, 0.8])
+
+
+def get_merge_direction_flows(start_time: str, end_time: str) -> list[DirectionFlow]:
+    try:
+        history, thresholds = _merge_map_flow_history(STREAM_FILE, STREAM_FILE.stat().st_mtime_ns)
+    except FileNotFoundError:
+        return []
+    start = pd.Timestamp(start_time).ceil("5min")
+    end = pd.Timestamp(end_time).floor("5min")
+    averages = history.loc[(history.index >= start) & (history.index < end)].mean().dropna()
+    return [
+        make_direction_flow(site, "北向南", float(count), float(thresholds.loc[0.5, site]), float(thresholds.loc[0.8, site]))
+        for site, count in averages.items()
+    ]
+
+
+def get_merge_observation_analysis(point: str, start: datetime, end: datetime,
+                                   interval_minutes: int) -> dict:
+    times = _merge_observation_times(start, end)
+    if interval_minutes not in (5, 10, 20, 30, 60, 120, 180, 240, 360, 720, 1440):
+        raise ValueError("请选择有效的时间颗粒度。")
+    streams = list(MERGE_OBSERVATION_GROUPS[point])
+    observed = _downstream_observations(STREAM_FILE, STREAM_FILE.stat().st_mtime_ns).unstack("stream_id")
+    counts = observed["vehicle_count"].reindex(index=times, columns=streams)
+    # All three source files carry the same speed series, with no independent lane or ramp speeds.
+    speed = observed["avg_speed_kmh"].reindex(index=times, columns=streams).bfill(axis=1).iloc[:, 0]
+    if point == "mainline":
+        counts["total"] = counts.sum(axis=1, min_count=len(streams))
+
+    def number(value):
+        return round(float(value), 2) if pd.notna(value) else None
+
+    series = counts.assign(avg_speed=speed).resample(f"{interval_minutes}min", origin=times[0]).mean()
+    return {
+        "series": [{
+            "bucket_start": timestamp.isoformat(),
+            "counts": {key: number(values[key]) for key in counts.columns},
+            "avg_speed": number(values["avg_speed"]),
+        } for timestamp, values in series.iterrows()],
+        "totals": {key: number(values.sum(min_count=1)) for key, values in counts.items()},
+        "averages": {key: number(values.mean()) for key, values in counts.items()},
+        "avg_speed": number(speed.mean()),
+    }
 
 
 def _target_series(db: Session, version: str, target: str,

@@ -98,6 +98,11 @@ export async function fetchMergeInterventions(params, signal) {
   return data;
 }
 
+export async function fetchMergeObservationAnalysis(params, signal) {
+  const { data } = await api.get("/api/merge-observations/analysis", { params, signal });
+  return data;
+}
+
 export async function fetchTrafficPropagation(params, signal) {
   const { data } = await api.get("/api/traffic-propagation", { params, signal });
   return data;

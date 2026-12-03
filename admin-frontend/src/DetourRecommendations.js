@@ -1,7 +1,7 @@
 import { useState } from "react";
 import DetourFlowChart from "./DetourFlowChart";
 import { DIVERSION_OPTIONS, detourTripLabel } from "./detourRoutes";
-import { planFormat, planName, planStatus } from "./InterventionPlanDetail";
+import { planFormat, planStatus } from "./InterventionPlanDetail";
 
 const colors = ["#64caff", "#b7a2ff", "#ffbc63"];
 const interval = 5 * 60 * 1000;
@@ -10,9 +10,9 @@ const formatTime = new Intl.DateTimeFormat("zh-CN", {
 });
 const timeLabel = (time) => formatTime.format(new Date(time));
 
-function DetourScenarioDetail({ plan }) {
+function DetourScenarioDetail({ plan, standalone }) {
   const route = DIVERSION_OPTIONS[plan.route_key];
-  const flow = plan.detour_flow;
+  const flow = standalone ? plan.detour_flow : null;
   const counters = plan.points.filter(({ key }) => flow?.totals[key]).map(({ key, label }, index) => ({
     key, name: label, color: colors[index % colors.length],
   }));
@@ -41,6 +41,8 @@ function DetourScenarioDetail({ plan }) {
           </li>
         ))}
       </ul>}
+      {route?.note && <p>{route.note} <a target="_blank" rel="noreferrer"
+        href={`https://uri.amap.com/marker?position=${route.referencePosition.join(",")}&name=${encodeURIComponent("恒福路北侧南行入口")}&coordinate=gaode`}>高德定位</a></p>}
       {flow ? (
         <>
           <table>
@@ -66,16 +68,31 @@ function DetourScenarioDetail({ plan }) {
           <DetourFlowChart counters={counters} timeline={timeline} timeLabel={timeLabel}
             domain={longRange ? [first - interval / 2, end - interval / 2] : undefined} />
         </>
-      ) : <p>该方案的分时车流明细暂不可用。</p>}
+      ) : <p>{standalone ? "该方案的分时车流明细暂不可用。" : "单独改道暂无试算，仅展示路线。"}</p>}
     </>
   );
 }
 
-export default function DetourRecommendations({ plans, selectedPlan, onSelect, onClose }) {
+export default function DetourRecommendations({ plans, allPlans, selectedPlan, onSelect, onClose }) {
   const [open, setOpen] = useState(false);
   if (!plans.length) return null;
-  const detours = plans.filter((plan) => plan.actions.includes("detour"));
-  const active = detours.includes(selectedPlan) ? selectedPlan : null;
+
+  const standaloneByRoute = new Map();
+  for (const plan of allPlans) {
+    if (plan.route_key && plan.actions.length === 1 && plan.actions[0] === "detour"
+      && !standaloneByRoute.has(plan.route_key)) {
+      standaloneByRoute.set(plan.route_key, plan);
+    }
+  }
+  const detours = new Map();
+  for (const plan of plans) {
+    if (plan.route_key && plan.actions.includes("detour") && !detours.has(plan.route_key)) {
+      const standalone = standaloneByRoute.get(plan.route_key);
+      detours.set(plan.route_key, { plan: standalone || plan, standalone: Boolean(standalone) });
+    }
+  }
+  const selected = detours.get(selectedPlan?.route_key);
+  const active = selected?.plan === selectedPlan ? selected : null;
 
   return (
     <section className="merge-scenario" aria-labelledby="diversion-title">
@@ -89,15 +106,18 @@ export default function DetourRecommendations({ plans, selectedPlan, onSelect, o
       </button>
       {open && (
         <div className="detour">
-          {detours.length ? (
+          {detours.size ? (
             <div className="detour-recommendations" aria-label="综合方案中的改道策略">
-              {detours.map((plan) => (
-                <button key={plans.indexOf(plan)} type="button" aria-pressed={active === plan}
-                  className={`detour-recommendation-card${active === plan ? " is-active" : ""}`}
-                  onClick={() => onSelect(plan)}>
-                  <span className="detour-recommendation-card__eyebrow">{planStatus(plan)} · 减压得分 {planFormat.format(plan.reduction)}</span>
-                  <strong>{detourTripLabel(plan.route_key)}</strong>
-                  <span>{planName(plan)}</span>
+              {[...detours].map(([routeKey, entry]) => (
+                <button key={routeKey} type="button" aria-pressed={active === entry}
+                  className={`detour-recommendation-card${active === entry ? " is-active" : ""}`}
+                  onClick={() => onSelect(entry.plan)}>
+                  <span className="detour-recommendation-card__eyebrow">
+                    {entry.standalone
+                      ? `${planStatus(entry.plan)} · 减压得分 ${planFormat.format(entry.plan.reduction)}`
+                      : "单独改道暂无试算"}
+                  </span>
+                  <strong>{detourTripLabel(routeKey)}</strong>
                 </button>
               ))}
             </div>
@@ -105,7 +125,7 @@ export default function DetourRecommendations({ plans, selectedPlan, onSelect, o
           {active && (
             <>
               <button type="button" className="intervention-assessment__button detour-clear" onClick={onClose}>收起路线详情</button>
-              <DetourScenarioDetail plan={active} />
+              <DetourScenarioDetail plan={active.plan} standalone={active.standalone} />
             </>
           )}
         </div>
