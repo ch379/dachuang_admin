@@ -387,7 +387,6 @@ select option { color: #dcebf5; background: #0d1c2c; }
 .intervention-assessment__summary strong { color: #edf7ff; font-size: 14px; }
 .intervention-assessment__select { display: grid; gap: 5px; margin: 8px 0; color: #aac3d7; font-size: 12px; }
 .intervention-assessment__select select { width: 100%; min-width: 0; padding: 6px; color: #e4f0f8; background: #102637; border: 1px solid #385469; border-radius: 4px; }
-.intervention-assessment__badge { display: inline-block; padding: 4px 7px; border: 1px solid rgba(54,201,210,.3); border-radius: 999px; color: #8ce4df !important; font-size: 10px !important; }
 .intervention-assessment__links { display: grid; gap: 5px; margin: 12px 0; }
 .intervention-assessment__links-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .intervention-assessment__links-heading h3 { margin: 0; color: #d8e7f2; font-size: 12px; font-weight: 600; }

@@ -60,7 +60,6 @@ export default function InterventionAssessment({ start, end, source, onSelectSou
 
   return (
     <div className="intervention-assessment">
-      <p className="intervention-assessment__badge">基于历史实测数据</p>
       {reference && (
         <div className="intervention-assessment__reference">
           <label>
