@@ -1,20 +1,30 @@
-from datetime import datetime
+import logging
+from datetime import datetime, timedelta
 from typing import List, Literal, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
+from app.cache import ttl_cache
 from app.config import get_settings
-from app.db import get_db, init_db
+from app.db import SessionLocal, get_db, init_db
 from app.intervention_assessment import (
+    MERGE_OBSERVATION_ROUTES,
     assess_signal_adjustment,
     get_historical_associations,
     get_merge_direction_flows,
     get_merge_observation_analysis,
     get_merge_observations,
 )
-from app.merge_intervention import evaluate_network_interventions
+from app.merge_intervention import (
+    evaluate_network_interventions,
+    merge_database_revision,
+    merge_intervention_window,
+    merge_observation_revision,
+    warm_merge_intervention_caches,
+)
 from app.merge_scenario import DEFAULT_RECEIVER, simulate_kangtian_detour, simulate_merge
 from app.traffic_propagation import simulate_traffic_propagation
 from ml.versioned_inference import VERSION
@@ -63,6 +73,7 @@ from app.service import (
 
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 app = FastAPI(title=settings.app_name, version="0.1.0")
 
 allow_origins = [item.strip() for item in settings.cors_allow_origins.split(",") if item.strip()]
@@ -83,6 +94,11 @@ def health() -> dict:
 @app.on_event("startup")
 def on_startup() -> None:
     init_db()
+    try:
+        with SessionLocal() as db:
+            warm_merge_intervention_caches(db.get_bind(), VERSION)
+    except Exception:
+        logger.warning("Merge intervention cache warm-up failed", exc_info=True)
 
 
 @app.get("/api/config/public", response_model=PublicConfig)
@@ -244,9 +260,10 @@ def data_range(dataset_version: str = Query(default="旧版"), db: Session = Dep
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@app.get("/api/direction-routes", response_model=List[DirectionRoute])
-def direction_routes(dataset_version: str = Query(default="旧版")) -> List[DirectionRoute]:
-    return get_direction_routes(dataset_version)
+@app.get("/api/direction-routes", response_model=List[DirectionRoute], response_model_exclude_none=True)
+def direction_routes(dataset_version: str = Query(default="旧版"), include_merge: bool = False) -> List[DirectionRoute]:
+    routes = get_direction_routes(dataset_version)
+    return [*routes, *MERGE_OBSERVATION_ROUTES] if include_merge and dataset_version == VERSION else routes
 
 
 @app.get("/api/direction-flows", response_model=List[DirectionFlow])
@@ -258,7 +275,7 @@ def direction_flows(
         if dataset_version != "旧版":
             flows = get_versioned_direction_flows(dataset_version, start_time, end_time)
             if include_merge and dataset_version == VERSION:
-                flows.extend(get_merge_direction_flows(start_time, end_time))
+                return [*flows, *get_merge_direction_flows(start_time, end_time)]
             return flows
         return get_direction_flows(db, start_time, end_time)
     except ValueError as exc:
@@ -320,10 +337,24 @@ def merge_observation_analysis(point: Literal["mainline", "ramp"], start: dateti
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@ttl_cache(seconds=180, maxsize=8)
+def _merge_interventions_body(bind, version, start, end, database_revision, observation_revision):
+    with Session(bind=bind) as db:
+        result = evaluate_network_interventions(db, version, start, end)
+    return JSONResponse(result).body
+
+
 @app.get("/api/merge-interventions")
 def merge_interventions(start: datetime, end: datetime, db: Session = Depends(get_db)) -> dict:
     try:
-        return evaluate_network_interventions(db, VERSION, start, end)
+        first, last = merge_intervention_window(start, end)
+        bind = db.get_bind()
+        database_revision = merge_database_revision(bind)
+        # The full chart series can be large for long ranges.
+        if database_revision is None or last - first > timedelta(days=7):
+            return JSONResponse(evaluate_network_interventions(db, VERSION, first, last))
+        content = _merge_interventions_body(bind, VERSION, first, last, database_revision, merge_observation_revision())
+        return Response(content=content, media_type="application/json")
     except FileNotFoundError as exc:
         raise HTTPException(status_code=503, detail="本地缺少合流区下游观测文件。") from exc
     except ValueError as exc:

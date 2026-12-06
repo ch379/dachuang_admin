@@ -1,6 +1,6 @@
 from typing import Generator
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 from app.config import get_settings
@@ -33,3 +33,13 @@ def init_db() -> None:
                 "ON traffic_data (site_name, approach, timestamp)"
             )
         )
+        if inspect(conn).has_table("traffic_approach_observation"):
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_approach_version_name_direction_time "
+                "ON traffic_approach_observation "
+                "(dataset_version, site_name, direction, timestamp)"
+            ))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_approach_version_timestamp "
+                "ON traffic_approach_observation (dataset_version, timestamp)"
+            ))

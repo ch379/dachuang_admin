@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchMergeInterventions, postUserAlert } from "./api/client";
 import { toApiTime } from "./adminHelpers";
-import { planFormat, planName, planStatus } from "./InterventionPlanDetail";
-import { detourTripLabel } from "./detourRoutes";
+import { planFormat, planName } from "./InterventionPlanDetail";
+import { DIVERSION_SITES, detourTripLabel } from "./detourRoutes";
 import DetourRecommendations from "./DetourRecommendations";
 
-export default function MergeInterventionComparison({ range, selectedPlan, onSelectPlan, onBaselineOnly }) {
-  const [result, setResult] = useState(null);
+const trialStatuses = { qualified: "通过筛查", comparison: "仅供对照", inactive: "未触发", missing: "缺少观测" };
+
+export default function MergeInterventionComparison({ range, selectedPlan, selectedDetourPlan, onSelectPlan }) {
+  const [loadedResult, setLoadedResult] = useState(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [publications, setPublications] = useState({});
+  const [executed, setExecuted] = useState({});
   const pending = useRef(new Set());
   const { start, end } = range;
 
@@ -19,28 +22,28 @@ export default function MergeInterventionComparison({ range, selectedPlan, onSel
     setError("");
     fetchMergeInterventions({ start, end }, controller.signal).then((data) => {
       if (controller.signal.aborted) return;
-      setResult(data);
-      onBaselineOnly(data.plans.length === 0);
+      setLoadedResult({ start, end, data });
     }).catch((requestError) => {
       if (controller.signal.aborted) return;
       const detail = requestError.response?.data?.detail;
       setError(typeof detail === "string" ? detail : "合流区试算暂时无法读取。");
     });
     return () => controller.abort();
-  }, [start, end, attempt, onBaselineOnly]);
+  }, [start, end, attempt]);
 
   if (!start || !end) return null;
-  const plans = result?.plans.slice(0, 6) || [];
+  const result = loadedResult?.start === start && loadedResult.end === end ? loadedResult.data : null;
+  const plans = result?.plans.filter(({ actions }) => actions.length > 0).slice(0, 6) || [];
 
-  async function publish(plan, key) {
+  async function publish(plan, key, detour) {
     if (pending.current.has(key) || publications[key] === "sent") return;
     pending.current.add(key);
     setPublications((current) => ({ ...current, [key]: "sending" }));
     const source = plan.source;
-    const detour = plan.actions.includes("detour");
     const alert = plan.actions.includes("alert");
+    const destination = detour && DIVERSION_SITES[plan.route_key.split("-")[1]];
     const advice = [
-      detour && "前往康田路方向的车辆可留意绕行建议，请以现场标志为准。",
+      destination && `前往${destination}方向的车辆可留意绕行建议，请以现场标志为准。`,
       alert && "可考虑错峰出发。",
     ].filter(Boolean).join("");
     try {
@@ -64,48 +67,56 @@ export default function MergeInterventionComparison({ range, selectedPlan, onSel
   function selectPlan(plan, options) {
     onSelectPlan({
       plan, source: plan.source, detourReceiver: plan.detour_receiver,
-      northExtension: result.north_extension_observation, ...options,
+      northExtension: result.north_extension_observation,
+      downstreamObservations: result.downstream_observations, ...options,
     });
   }
 
   function renderPlan(plan) {
     const { source } = plan;
-    const key = `${source.site_name}|${source.direction}|${plan.actions.join("+")}|${plan.qualified}`;
-    const detour = plan.actions.includes("detour");
-    const trip = detour ? detourTripLabel(plan.route_key) : "";
-    const canPublish = plan.qualified && !plan.trial_only && (detour || plan.actions.includes("alert"));
-    const signal = plan.actions.some((action) => action === "green" || action === "red");
+    const key = `${source.site_name}|${source.direction}|${plan.route_key || ""}|${plan.actions.join("+")}|${plan.qualified}`;
+    const publicationKey = `${start}|${end}|${key}`;
+    const publication = publications[publicationKey];
+    const canPublishDetour = plan.qualified && !plan.trial_only && plan.actions.includes("detour");
+    const canPublish = plan.actions.includes("alert") || canPublishDetour;
+    const isExecuted = executed[publicationKey] === true;
+    const executionLabel = {
+      sending: "发送中…", sent: "已发送", error: "重试发送",
+    }[publication] || (isExecuted ? "已执行" : "执行该条策略");
+    const executionDisabled = isExecuted || publication === "sent" || publication === "sending";
+
+    function executePlan() {
+      if (executionDisabled) return;
+      onSelectPlan(null);
+      if (canPublish) {
+        publish(plan, publicationKey, canPublishDetour);
+      } else {
+        setExecuted((current) => ({ ...current, [publicationKey]: true }));
+      }
+    }
+
     return (
       <li key={key} data-selected={selectedPlan?.plan === plan}>
         <button type="button" className="merge-plan-card" aria-pressed={selectedPlan?.plan === plan}
-          onClick={() => selectPlan(plan)}>
+          aria-haspopup="dialog" onClick={(event) => selectPlan(plan, { anchor: event.currentTarget })}>
           <span>{source.site_name} · {source.direction}</span>
-          <strong>{planName(plan)}</strong>
-          <span>{trip || (plan.scope === "merge" ? "合流区试算" : "本方向试算")}</span>
-          <span className="merge-plan-card__metrics">
-            <span>减压得分 <b>{planFormat.format(plan.reduction)}</b></span>
-            <span data-qualified={plan.qualified}>{planStatus(plan)}</span>
-          </span>
+          <strong>{planName(plan, source.direction)}</strong>
         </button>
-        {(canPublish || signal) && (
-          <div className="merge-plan-card__actions">
-            {canPublish && <button type="button" className="intervention-assessment__button"
-              disabled={["sent", "sending"].includes(publications[key])} onClick={() => publish(plan, key)}>
-              {{ sending: "发布中…", sent: "已发布", error: "重试发布" }[publications[key]]
-                || (detour ? "发布绕行建议" : "发布提醒")}
-            </button>}
-            {signal && <button type="button" className="intervention-assessment__button"
-              onClick={() => selectPlan(plan, { showSignal: true })}>查看配时建议</button>}
-          </div>
-        )}
+        <div className="merge-plan-card__footer">
+          <span>减压得分 <b>{planFormat.format(plan.reduction)}</b></span>
+          <button type="button" className="merge-plan-card__execute" onClick={executePlan}
+            title={canPublish ? "给车主端发送消息" : "在管理端标记执行"} disabled={executionDisabled}>
+            {executionLabel}
+          </button>
+        </div>
       </li>
     );
   }
 
   return (
     <>
-      <article aria-label="合流区综合方案">
-        <h3>合流区综合方案</h3>
+      <article aria-labelledby="merge-comparison-title">
+        <h3 id="merge-comparison-title" className="merge-comparison__title">合流区综合方案</h3>
         {error ? (
           <>
             <p role="alert">{error}</p>
@@ -117,12 +128,38 @@ export default function MergeInterventionComparison({ range, selectedPlan, onSel
             <p className="intervention-message-scope">
               已评估 {new Set(result.evaluated_sources.map(({ site_name }) => site_name)).size} 个路口 · {result.evaluated_sources.length}/{result.available_sources} 个方向
             </p>
-            {plans.length ? <ol className="merge-plan-list">{plans.map(renderPlan)}</ol> : <p>维持现状</p>}
+            {plans.length > 0 && result.detour_direction_trials?.length > 0 && (
+              <details className="detour-direction-trials">
+                <summary>查看 {result.detour_direction_trials.length} 个改道方向的试算</summary>
+                <table>
+                  <caption>单独改道 · 减压得分</caption>
+                  <thead><tr><th scope="col">路线</th><th scope="col">得分</th><th scope="col">结果</th></tr></thead>
+                  <tbody>{result.detour_direction_trials.map((trial) => (
+                    <tr key={trial.route_key}>
+                      <th scope="row">{detourTripLabel(trial.route_key)}</th>
+                      <td>{trial.reduction == null ? "—" : planFormat.format(trial.reduction)}</td>
+                      <td>{trialStatuses[trial.status]}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </details>
+            )}
+            <ol className="merge-plan-list">
+              {plans.length > 0 ? plans.map(renderPlan) : (
+                <li>
+                  <div className="merge-plan-card">
+                    <span>所选时段</span>
+                    <strong>维持现状</strong>
+                  </div>
+                  <div className="merge-plan-card__footer">当前时段暂无干预方案</div>
+                </li>
+              )}
+            </ol>
           </>
         )}
       </article>
       {!error && result && <DetourRecommendations plans={plans} allPlans={result.plans}
-        selectedPlan={selectedPlan?.view === "detour" ? selectedPlan.plan : null}
+        selectedPlan={selectedDetourPlan}
         onSelect={(plan) => selectPlan(plan, { view: "detour" })}
         onClose={() => onSelectPlan(null)} />}
     </>

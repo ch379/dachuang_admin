@@ -8,6 +8,7 @@ export const api = axios.create({
 });
 
 const memoryCache = new Map();
+const pendingCache = new Map();
 
 const DATASET_VERSION = "新版_20260811_排除S20";
 
@@ -22,9 +23,15 @@ async function getCached(path, params, ttlMs = 5 * 60 * 1000) {
   if (cached && now - cached.ts <= ttlMs) {
     return cached.value;
   }
-  const { data } = await api.get(path, { params });
-  memoryCache.set(key, { ts: now, value: data });
-  return data;
+  if (pendingCache.has(key)) return pendingCache.get(key);
+  const request = api.get(path, { params }).then(({ data }) => {
+    memoryCache.delete(key);
+    memoryCache.set(key, { ts: Date.now(), value: data });
+    if (memoryCache.size > 64) memoryCache.delete(memoryCache.keys().next().value);
+    return data;
+  }).finally(() => pendingCache.delete(key));
+  pendingCache.set(key, request);
+  return request;
 }
 
 export async function fetchIntersections() {
@@ -37,8 +44,7 @@ export async function fetchPublicConfig() {
 }
 
 export async function fetchTraffic(params) {
-  const { data } = await api.get("/api/traffic", { params: { ...params, dataset_version: DATASET_VERSION } });
-  return data;
+  return getCached("/api/traffic", { ...params, dataset_version: DATASET_VERSION }, 2 * 60 * 1000);
 }
 
 export async function fetchAnalysis(params) {
@@ -51,7 +57,7 @@ export async function fetchDataRange() {
 }
 
 export async function fetchDirectionRoutes() {
-  return getCached("/api/direction-routes", { dataset_version: DATASET_VERSION }, 30 * 60 * 1000);
+  return getCached("/api/direction-routes", { dataset_version: DATASET_VERSION, include_merge: true }, 30 * 60 * 1000);
 }
 
 export async function fetchDirectionFlows(params) {

@@ -56,25 +56,6 @@ import "./App.css";
 import { FLOW_COLORS, flowDescription } from "./trafficMap";
 
 const MAP_DEFAULT = { center: [106.506145, 29.639573], zoom: 16.7 };
-const MERGE_MAP_DIRECTION = "北向南";
-const MERGE_MAP_POINTS = {
-  mainline: {
-    label: "下穿主线",
-    position: [106.506745, 29.640113],
-    path: [
-      [106.506705, 29.640574], [106.506725, 29.640343], [106.506745, 29.640113],
-      [106.506785, 29.639882], [106.506835, 29.639647],
-    ],
-  },
-  ramp: {
-    label: "北向南匝道",
-    position: [106.506888, 29.637738],
-    path: [
-      [106.506979, 29.638125], [106.507011, 29.637953], [106.506888, 29.637738],
-      [106.506850, 29.637706], [106.506748, 29.637647],
-    ],
-  },
-};
 const MAINLINE_LANES = { S02: "车道 1", S01: "车道 2–3" };
 const EMPTY_FLOWS = [];
 const DEFAULT_START = "2025-09-02T00:00";
@@ -210,10 +191,10 @@ function PredictionTooltip({ active, payload, label }) {
   return (
     <div className="prediction-tooltip">
       <div className="prediction-tooltip__time">{label}</div>
-      {predicted ? <div className="prediction-tooltip__row">现有预测：{predicted.value} 辆车</div> : null}
-      {median && <div className="prediction-tooltip__row">同期中位数：{median.value} 辆车</div>}
-      {blended && <div className="prediction-tooltip__row">融合预测：{blended.value} 辆车</div>}
-      {history ? <div className="prediction-tooltip__row">历史：{history.value} 辆车</div> : null}
+      {predicted ? <div className="prediction-tooltip__row">当前模型预测：{predicted.value} 辆车</div> : null}
+      {median && <div className="prediction-tooltip__row">相似日期历史中位数：{median.value} 辆车</div>}
+      {blended && <div className="prediction-tooltip__row">50% 融合对照：{blended.value} 辆车</div>}
+      {history ? <div className="prediction-tooltip__row">实际车流：{history.value} 辆车</div> : null}
     </div>
   );
 }
@@ -269,26 +250,27 @@ function App() {
   const [predictionBlend, setPredictionBlend] = useState(null);
   const [popupTarget, setPopupTarget] = useState(null);
   const popupOpen = Boolean(popupTarget);
-  const mergePoint = MERGE_MAP_POINTS[popupTarget];
+  const mergePoint = popupTarget && popupTarget !== "intersection"
+    ? routes.find((route) => route.observation === popupTarget) : null;
   const [popupIntervalMode, setPopupIntervalMode] = useState("auto");
   const [popupLane, setPopupLane] = useState("total");
   const [popupResult, setPopupResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [compareLoading, setCompareLoading] = useState(false);
   const [error, setError] = useState("");
-  const [showInterventionAssessment, setShowInterventionAssessment] = useState(false);
   const [observationSource, setObservationSource] = useState("approach:星峰路—康田路交叉口|W2E");
   const [observationTarget, setObservationTarget] = useState("stream:S01");
   const observationSectionRef = useRef(null);
   const [planSelection, setPlanSelection] = useState(null);
-  const planDetailRef = useRef(null);
-  const selectedMergePlan = planSelection?.range === appliedRange ? planSelection : null;
-  const handleBaselineOnly = useCallback((isBaselineOnly) => {
-    if (isBaselineOnly) setShowInterventionAssessment(true);
-  }, []);
-  const mapDetourKey = selectedMergePlan?.plan.actions.includes("detour") ? selectedMergePlan.plan.route_key : "";
-  const mapDetourPaths = DIVERSION_OPTIONS[mapDetourKey]?.paths;
+  const activePlanSelection = planSelection?.range === appliedRange ? planSelection : null;
+  const selectedMergePlan = activePlanSelection?.view === "detour" ? null : activePlanSelection;
+  const selectedDetourPlan = activePlanSelection?.view === "detour" ? activePlanSelection.plan : null;
+  const mapDetourKey = activePlanSelection?.plan.actions.includes("detour") ? activePlanSelection.plan.route_key : "";
+  const mapDetourRoute = DIVERSION_OPTIONS[mapDetourKey];
+  const mapDetourPaths = mapDetourRoute?.paths;
   const [mapDetourOrigin, mapDetourDestination] = mapDetourPaths ? mapDetourKey.split("-") : [];
+  const mapDetourOriginLabel = mapDetourRoute?.originLabel || DIVERSION_SITES[mapDetourOrigin];
+  const mapDetourDestinationLabel = DIVERSION_SITES[mapDetourDestination];
   const [loadedPredictionContext, setLoadedPredictionContext] = useState({
     end: "",
     site: "",
@@ -625,10 +607,8 @@ function App() {
     const AMap = AMapRef.current;
     const flowMap = new Map(directionFlows.map((item) => [`${item.site_name}|${item.direction}`, item]));
 
-    const observationPoints = Object.entries(MERGE_MAP_POINTS).map(([observation, { position, label, path }]) => ({
-      site_name: label, longitude: position[0], latitude: position[1], observation,
-      direction: MERGE_MAP_DIRECTION, path: path.map(([longitude, latitude]) => ({ longitude, latitude })),
-    }));
+    const observationPoints = routes.filter((route) => route.observation && route.position)
+      .map(({ position, ...route }) => ({ ...route, ...position }));
     [...intersections, ...observationPoints].forEach((site) => {
       const siteName = site.site_name;
       const siteDirection = site.direction || siteDirections[siteName]
@@ -655,7 +635,7 @@ function App() {
       overlaysRef.current.push(marker);
     });
 
-    [...routes, ...observationPoints].forEach((route) => {
+    routes.forEach((route) => {
       if (route.path.length < 2) return;
       const routeSite = route.site_name;
       const flow = flowMap.get(`${routeSite}|${route.direction}`);
@@ -702,24 +682,20 @@ function App() {
     }));
     const [{ path }] = mapDetourPaths;
     const endpoints = [
-      { position: path[0], role: "起点", site: mapDetourOrigin },
-      { position: path[path.length - 1], role: "终点", site: mapDetourDestination },
-    ].map(({ position, role, site }) => new Marker({
+      { position: path[0], role: "起点", label: mapDetourOriginLabel },
+      { position: path[path.length - 1], role: "终点", label: mapDetourDestinationLabel },
+    ].map(({ position, role, label }) => new Marker({
       position,
       anchor: "bottom-center",
-      title: `${role} · ${DIVERSION_SITES[site]}`,
-      content: `<div class="detour-endpoint">${role} · ${DIVERSION_SITES[site]}</div>`,
+      title: `${role} · ${label}`,
+      content: `<div class="detour-endpoint">${role} · ${label}</div>`,
       zIndex: 110,
     }));
     const overlays = [...lines, ...endpoints];
     overlays.forEach((overlay) => overlay.setMap(map));
     map.setFitView(lines, false, [48, 40, 104, 40]);
     return () => overlays.forEach((overlay) => overlay.setMap(null));
-  }, [mapReady, mapDetourPaths, mapDetourOrigin, mapDetourDestination]);
-
-  useEffect(() => {
-    if (selectedMergePlan && selectedMergePlan.view !== "detour") planDetailRef.current?.scrollIntoView({ block: "nearest" });
-  }, [selectedMergePlan]);
+  }, [mapReady, mapDetourPaths, mapDetourOriginLabel, mapDetourDestinationLabel]);
 
   useEffect(() => {
     if (!popupOpen || !mapRef.current || !popupRef.current || !mapContainerRef.current) {
@@ -729,10 +705,10 @@ function App() {
 
     function updatePopupBeam() {
       const site = intersections.find((item) => item.site_name === popupSite);
-      const position = mergePoint?.position || (site && [site.longitude, site.latitude]);
+      const position = mergePoint?.position || site;
       if (!position || !mapRef.current || !popupRef.current || !mapContainerRef.current) return;
 
-      const pixel = mapRef.current.lngLatToContainer(position);
+      const pixel = mapRef.current.lngLatToContainer([position.longitude, position.latitude]);
       const mapRect = mapContainerRef.current.getBoundingClientRect();
       const popupEl = popupRef.current;
       const popupRect = popupEl.getBoundingClientRect();
@@ -1078,8 +1054,8 @@ function App() {
             <InterventionPanel
               key={`${appliedRange.start}|${appliedRange.end}`}
               range={appliedRange}
-              onBaselineOnly={handleBaselineOnly}
               selectedPlan={selectedMergePlan}
+              selectedDetourPlan={selectedDetourPlan}
               onSelectPlan={(selection) => setPlanSelection(selection && { ...selection, range: appliedRange })}
             />
 
@@ -1087,16 +1063,7 @@ function App() {
               <div className="panel-head">
                 <h2 id="intervention-assessment-title">路网历史车流关联</h2>
               </div>
-              <button
-                type="button"
-                className="intervention-assessment__button"
-                aria-expanded={showInterventionAssessment}
-                disabled={!appliedRange.start || !appliedRange.end}
-                onClick={() => setShowInterventionAssessment((value) => !value)}
-              >
-                {showInterventionAssessment ? "收起关联图" : "查看路口关联"}
-              </button>
-              {showInterventionAssessment && (
+              {appliedRange.start && appliedRange.end ? (
                 <InterventionAssessment
                   start={appliedRange.start}
                   end={appliedRange.end}
@@ -1105,7 +1072,7 @@ function App() {
                   target={observationTarget}
                   onSelectTarget={setObservationTarget}
                 />
-              )}
+              ) : <div className="empty-card" role="status">选择时间段后查看历史关联</div>}
             </section>
           </div>
         </aside>
@@ -1135,22 +1102,6 @@ function App() {
               </div>
             )}
           </div>
-          {selectedMergePlan && selectedMergePlan.view !== "detour" && (
-            <div ref={planDetailRef}>
-              <InterventionPlanDetail
-                key={JSON.stringify([selectedMergePlan.source, selectedMergePlan.plan.actions, selectedMergePlan.plan.qualified])}
-                selection={selectedMergePlan}
-                onClose={() => setPlanSelection(null)}
-                onOpenHistory={(source) => {
-                  const direction = { 东向西: "E2W", 西向东: "W2E", 北向南: "N2S", 南向北: "S2N" }[source.direction];
-                  setObservationSource(`approach:${source.site_name}|${direction}`);
-                  setObservationTarget(selectedMergePlan.plan.scope === "merge" ? "stream:S03" : "");
-                  setShowInterventionAssessment(true);
-                  observationSectionRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-                }}
-              />
-            </div>
-          )}
         </section>
 
         <aside className="side-panel">
@@ -1233,16 +1184,19 @@ function App() {
               </ResponsiveContainer>
             </div>
             <div className="prediction-legend">
-              <span><i className="legend-line history" /> 当前已有数据</span>
-              <span><i className="legend-line forecast" /> {showPredictionBlend ? "现有预测" : "未来 1 小时预测"}</span>
-              {currentBlend?.rows && <><span><i className="legend-line median" /> 同期中位数</span>
-                <span><i className="legend-line blended" /> 融合预测</span></>}
+              <span><i className="legend-line history" /> 实际车流</span>
+              <span><i className="legend-line forecast" /> 当前模型预测</span>
+              {currentBlend?.rows && <><span><i className="legend-line median" /> 相似日期历史中位数</span>
+                <span><i className="legend-line blended" /> 50% 融合对照</span></>}
             </div>
             {blendContext && <div className="prediction-blend-control">
               <label><input type="checkbox" checked={showPredictionBlend} onChange={(event) => {
                 setPredictionBlend(null);
                 setShowPredictionBlend(event.target.checked);
-              }} /> 对照融合预测（各占一半）</label>
+              }} /> 显示 50% 融合对照</label>
+              {showPredictionBlend && currentBlend?.rows && (
+                <p>绿色线取当前模型预测与橙色历史中位数的平均值，只作对照，不替换当前预测。</p>
+              )}
               {showPredictionBlend && (currentBlend?.error ? <p role="alert">{currentBlend.error}</p>
                 : !currentBlend ? <p role="status">正在生成对照…</p> : null)}
             </div>}
@@ -1261,15 +1215,15 @@ function App() {
                 <strong>{predictionStats.avg}</strong>
               </div>
             </div>
-            <div className="prediction-backtest-label">{showPredictionBlend ? "现有预测的回看误差" : "该时间点回看误差"}</div>
+            <div className="prediction-backtest-label">当前模型的回看误差</div>
             <div className="prediction-grid prediction-grid--secondary">
               <div className="prediction-grid__card prediction-grid__card--wide">
                 <span>误差百分比</span>
-                <strong>{compareLoading ? "计算中..." : predictionCompare?.mape ? `${predictionCompare.mape}%` : "--"}</strong>
+                <strong>{compareLoading ? "计算中..." : predictionCompare?.mape == null ? "--" : `${predictionCompare.mape.toFixed(3)}%`}</strong>
               </div>
               <div className="prediction-grid__card prediction-grid__card--wide">
                 <span>误差 MAE</span>
-                <strong>{compareLoading ? "计算中..." : predictionCompare?.mae ?? "--"}</strong>
+                <strong>{compareLoading ? "计算中..." : predictionCompare?.mae?.toFixed(3) ?? "--"}</strong>
               </div>
             </div>
 
@@ -1291,6 +1245,21 @@ function App() {
           </div>
         </aside>
       </section>
+      {selectedMergePlan && (
+        <InterventionPlanDetail
+          key={JSON.stringify([selectedMergePlan.source, selectedMergePlan.plan.route_key,
+            selectedMergePlan.plan.actions, selectedMergePlan.plan.qualified])}
+          selection={selectedMergePlan}
+          mapContainerRef={mapContainerRef}
+          onClose={() => setPlanSelection(null)}
+          onOpenHistory={(source) => {
+            const direction = { 东向西: "E2W", 西向东: "W2E", 北向南: "N2S", 南向北: "S2N" }[source.direction];
+            setObservationSource(`approach:${source.site_name}|${direction}`);
+            setObservationTarget(selectedMergePlan.plan.scope === "merge" ? "stream:S03" : "");
+            observationSectionRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+          }}
+        />
+      )}
       {popupOpen && popupBeam ? (
         <svg className="popup-beam-overlay" aria-hidden="true">
           <defs>
@@ -1318,7 +1287,7 @@ function App() {
         <div className="detail-popup" ref={popupRef}>
           <div className="detail-popup__head">
             <div className="detail-popup__title">
-              <strong>{mergePoint?.label || selectedSite}</strong>
+              <strong>{mergePoint?.site_name || selectedSite}</strong>
             </div>
             <button type="button" className="detail-popup__close" aria-label="关闭详情" onClick={() => setPopupTarget(null)}>
               ×
@@ -1329,7 +1298,7 @@ function App() {
             <label className="popup-control">
               <span>方向</span>
               {mergePoint ? (
-                <select value="北向南" disabled><option>北向南</option></select>
+                <select value={mergePoint.direction} disabled><option>{mergePoint.direction}</option></select>
               ) : <select
                 value={selectedDirection}
                 onChange={(event) =>

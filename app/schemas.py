@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -99,6 +99,8 @@ class DirectionRoute(BaseModel):
     site_name: str
     direction: str
     path: List[RoutePoint]
+    observation: Optional[Literal["mainline", "ramp"]] = None
+    position: Optional[RoutePoint] = None
 
 
 class DirectionFlow(BaseModel):

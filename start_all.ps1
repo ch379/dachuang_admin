@@ -23,7 +23,7 @@ if ($IncludeUser) {
     & "$Root\start_user.ps1" -InstallDeps:$InstallDeps -Port 3002
 }
 else {
-    Write-Host "[3/3] User frontend skipped. Use -IncludeUser when it is ready." -ForegroundColor Yellow
+    Write-Host "[3/3] User frontend skipped. Use -IncludeUser to start traffic-monitoring." -ForegroundColor Yellow
 }
 
 Write-Host ""

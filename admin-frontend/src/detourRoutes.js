@@ -17,9 +17,8 @@ export const DIVERSION_OPTIONS = {
   },
   "hengfu-kangtian": {
     paths: hengfuRoutes["hengfu-kangtian"],
-    roads: ["恒福路东侧出发，沿星光大道北上后左转", "沿星光大道北上后掉头，经康田路"],
-    note: "从恒福路北侧南行，可在小弯道直接右转去康田路，约 580 米。该走法对应北侧入口。",
-    referencePosition: [106.506979, 29.638125],
+    roads: ["从北侧入口右转走匝道", "南行掉头，沿星光大道北上后经星峰路"],
+    originLabel: "恒福路北侧南行入口",
   },
   "xingfeng-hengfu": {
     paths: hengfuRoutes["xingfeng-hengfu"],

@@ -131,6 +131,14 @@ def main() -> None:
                 "ON traffic_approach_observation(dataset_version, site_id, approach_id, timestamp)"
             )
             db.execute(
+                "CREATE INDEX IF NOT EXISTS ix_approach_version_name_direction_time "
+                "ON traffic_approach_observation(dataset_version, site_name, direction, timestamp)"
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS ix_approach_version_timestamp "
+                "ON traffic_approach_observation(dataset_version, timestamp)"
+            )
+            db.execute(
                 """INSERT OR IGNORE INTO traffic_dataset_version
                    (version_id, display_name, source_description, raw_stream_rows,
                     approach_rows, excluded_streams, created_at)

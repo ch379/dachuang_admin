@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef } from "react";
 import DetourFlowChart from "./DetourFlowChart";
 import { DIVERSION_OPTIONS, detourTripLabel } from "./detourRoutes";
 import { planFormat, planStatus } from "./InterventionPlanDetail";
@@ -41,8 +41,8 @@ function DetourScenarioDetail({ plan, standalone }) {
           </li>
         ))}
       </ul>}
-      {route?.note && <p>{route.note} <a target="_blank" rel="noreferrer"
-        href={`https://uri.amap.com/marker?position=${route.referencePosition.join(",")}&name=${encodeURIComponent("恒福路北侧南行入口")}&coordinate=gaode`}>高德定位</a></p>}
+      {route?.originLabel && <p><a target="_blank" rel="noreferrer"
+        href={`https://uri.amap.com/marker?position=${route.paths[0].path[0].join(",")}&name=${encodeURIComponent(route.originLabel)}&coordinate=gaode`}>在高德地图查看起点</a></p>}
       {flow ? (
         <>
           <table>
@@ -74,7 +74,7 @@ function DetourScenarioDetail({ plan, standalone }) {
 }
 
 export default function DetourRecommendations({ plans, allPlans, selectedPlan, onSelect, onClose }) {
-  const [open, setOpen] = useState(false);
+  const activeCardRef = useRef(null);
   if (!plans.length) return null;
 
   const standaloneByRoute = new Map();
@@ -91,45 +91,36 @@ export default function DetourRecommendations({ plans, allPlans, selectedPlan, o
       detours.set(plan.route_key, { plan: standalone || plan, standalone: Boolean(standalone) });
     }
   }
-  const selected = detours.get(selectedPlan?.route_key);
-  const active = selected?.plan === selectedPlan ? selected : null;
+  if (!detours.size) return null;
 
   return (
     <section className="merge-scenario" aria-labelledby="diversion-title">
       <div className="panel-head"><h2 id="diversion-title">改道情景</h2></div>
-      <button type="button" className="intervention-assessment__button" aria-expanded={open}
-        onClick={() => {
-          if (open && active) onClose();
-          setOpen(!open);
-        }}>
-        {open ? "收起改道情景" : "查看改道方案"}
-      </button>
-      {open && (
-        <div className="detour">
-          {detours.size ? (
-            <div className="detour-recommendations" aria-label="综合方案中的改道策略">
-              {[...detours].map(([routeKey, entry]) => (
-                <button key={routeKey} type="button" aria-pressed={active === entry}
-                  className={`detour-recommendation-card${active === entry ? " is-active" : ""}`}
-                  onClick={() => onSelect(entry.plan)}>
-                  <span className="detour-recommendation-card__eyebrow">
-                    {entry.standalone
-                      ? `${planStatus(entry.plan)} · 减压得分 ${planFormat.format(entry.plan.reduction)}`
-                      : "单独改道暂无试算"}
-                  </span>
-                  <strong>{detourTripLabel(routeKey)}</strong>
-                </button>
-              ))}
+      <div className="detour-recommendations">
+        {[...detours].map(([routeKey, { plan, standalone }]) => {
+          const open = selectedPlan === plan;
+          return (
+            <div key={routeKey}>
+              <button ref={open ? activeCardRef : null} type="button" aria-expanded={open}
+                className="detour-recommendation-card" onClick={() => onSelect(plan)}>
+                <span className="detour-recommendation-card__eyebrow">
+                  {standalone ? `${planStatus(plan)} · 减压得分 ${planFormat.format(plan.reduction)}` : "单独改道暂无试算"}
+                </span>
+                <strong>{detourTripLabel(routeKey)}</strong>
+              </button>
+              {open && (
+                <>
+                  <button type="button" className="detour-route-collapse" onClick={() => {
+                    activeCardRef.current?.focus({ preventScroll: true });
+                    onClose();
+                  }}><span aria-hidden="true">▾</span> 收起改道路线显示</button>
+                  <div className="detour"><DetourScenarioDetail plan={plan} standalone={standalone} /></div>
+                </>
+              )}
             </div>
-          ) : <p>当前展示的综合方案中暂无改道策略。</p>}
-          {active && (
-            <>
-              <button type="button" className="intervention-assessment__button detour-clear" onClick={onClose}>收起路线详情</button>
-              <DetourScenarioDetail plan={active.plan} standalone={active.standalone} />
-            </>
-          )}
-        </div>
-      )}
+          );
+        })}
+      </div>
     </section>
   );
 }

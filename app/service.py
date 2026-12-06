@@ -435,6 +435,7 @@ def require_dataset_version(version: str) -> None:
         raise ValueError(f"Unknown dataset version: {version}")
 
 
+@ttl_cache(seconds=120, maxsize=32)
 def get_versioned_traffic_data(version: str, start_time: Optional[str], end_time: Optional[str],
                                road_name: Optional[str], direction: Optional[str], limit: int) -> List[TrafficRecord]:
     require_dataset_version(version)
@@ -503,6 +504,7 @@ def make_direction_flow(site: str, direction: str, count: float, medium: float, 
                          medium_threshold=medium, high_threshold=high, level=level)
 
 
+@ttl_cache(seconds=120, maxsize=128)
 def get_versioned_direction_flows(version: str, start_time: str, end_time: str) -> List[DirectionFlow]:
     require_dataset_version(version)
     start, end = normalize_ts(start_time), normalize_ts(end_time)
@@ -611,6 +613,7 @@ def get_prediction_data(
     ]
 
 
+@ttl_cache(seconds=300, maxsize=256)
 def get_versioned_prediction_data(version: str, time_range: Optional[str], road_name: Optional[str], direction: Optional[str]) -> List[PredictionRecord]:
     from ml.versioned_inference import predict_versioned
     require_dataset_version(version)
@@ -668,6 +671,7 @@ def get_versioned_prediction_blend(version: str, time_range: str, road_name: str
     return result
 
 
+@ttl_cache(seconds=300, maxsize=256)
 def get_versioned_prediction_compare(version: str, time_range: str, road_name: str, direction: str) -> PredictionCompareSummary:
     predicted = get_versioned_prediction_data(version, time_range, road_name, direction)
     code = next((k for k, v in _DIRECTION_NAMES.items() if v == direction), direction)

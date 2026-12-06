@@ -7,7 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.cache import ttl_cache
-from app.schemas import DirectionFlow
+from app.schemas import DirectionFlow, DirectionRoute, RoutePoint
 from app.service import make_direction_flow, require_dataset_version
 from ml.dataset import DEFAULT_SPLIT
 
@@ -28,6 +28,24 @@ MERGE_OBSERVATION_GROUPS = {
     "mainline": ("S02", "S01"),
     "ramp": ("S03",),
 }
+MERGE_OBSERVATION_ROUTES = [
+    DirectionRoute(
+        site_name="下穿主线", direction="北向南", observation="mainline",
+        position=RoutePoint(longitude=106.506745, latitude=29.640113),
+        path=[RoutePoint(longitude=lng, latitude=lat) for lng, lat in (
+            (106.506705, 29.640574), (106.506725, 29.640343), (106.506745, 29.640113),
+            (106.506785, 29.639882), (106.506835, 29.639647),
+        )],
+    ),
+    DirectionRoute(
+        site_name="北向南匝道", direction="北向南", observation="ramp",
+        position=RoutePoint(longitude=106.506888, latitude=29.637738),
+        path=[RoutePoint(longitude=lng, latitude=lat) for lng, lat in (
+            (106.506979, 29.638125), (106.507011, 29.637953), (106.506888, 29.637738),
+            (106.506850, 29.637706), (106.506748, 29.637647),
+        )],
+    ),
+]
 
 
 def _source_series(db: Session, version: str, start: datetime | None = None,
@@ -115,10 +133,7 @@ def _merge_map_flow_history(path: Path, modified: int) -> tuple[pd.DataFrame, pd
     counts = _downstream_observations(path, modified)["vehicle_count"].unstack("stream_id")
     mainline = list(MERGE_OBSERVATION_GROUPS["mainline"])
     counts = counts.reindex(columns=[*mainline, "S03"])
-    history = pd.DataFrame({
-        "下穿主线": counts[mainline].sum(axis=1, min_count=len(mainline)),
-        "北向南匝道": counts["S03"],
-    })
+    history = pd.DataFrame({"mainline": counts[mainline].sum(axis=1, min_count=len(mainline)), "ramp": counts["S03"]})
     return history, history.quantile([0.5, 0.8])
 
 
@@ -131,8 +146,9 @@ def get_merge_direction_flows(start_time: str, end_time: str) -> list[DirectionF
     end = pd.Timestamp(end_time).floor("5min")
     averages = history.loc[(history.index >= start) & (history.index < end)].mean().dropna()
     return [
-        make_direction_flow(site, "北向南", float(count), float(thresholds.loc[0.5, site]), float(thresholds.loc[0.8, site]))
-        for site, count in averages.items()
+        make_direction_flow(route.site_name, route.direction, float(averages[key]),
+                            float(thresholds.loc[0.5, key]), float(thresholds.loc[0.8, key]))
+        for route in MERGE_OBSERVATION_ROUTES if (key := route.observation) in averages
     ]
 
 
@@ -208,26 +224,24 @@ def _target_series(db: Session, version: str, target: str,
     return frame.set_index("timestamp")["vehicle_count"].astype(float).sort_index()
 
 
+def _flow_residuals(flows: pd.DataFrame) -> pd.DataFrame:
+    train = flows.loc[:DEFAULT_SPLIT.train_end]
+
+    def calendar(index):
+        return [index.dayofweek >= 5, index.hour, index.minute]
+
+    baseline = train.groupby(calendar(train.index)).median()
+    expected = baseline.reindex(pd.MultiIndex.from_arrays(calendar(flows.index)))
+    return flows - expected.set_axis(flows.index)
+
+
 def _historical_link(source: pd.Series, target: pd.Series) -> dict:
     joined = pd.concat([source.rename("source"), target.rename("target")], axis=1).dropna()
     joined = joined.loc[:DEFAULT_SPLIT.test_end]
     if len(joined) < 500:
         return {"status": "insufficient", "sample_count": len(joined), "best_lag_minutes": None, "correlation": None}
 
-    profile = pd.DataFrame({
-        "weekend": joined.index.dayofweek >= 5,
-        "hour": joined.index.hour,
-        "minute": joined.index.minute,
-        "source": joined["source"],
-        "target": joined["target"],
-    })
-    train = profile.loc[profile.index <= DEFAULT_SPLIT.train_end]
-    baseline = train.groupby(["weekend", "hour", "minute"])[["source", "target"]].median()
-    keys = pd.MultiIndex.from_arrays([
-        profile["weekend"], profile["hour"], profile["minute"],
-    ], names=["weekend", "hour", "minute"])
-    expected = baseline.reindex(keys).set_axis(profile.index)
-    residual = profile[["source", "target"]] - expected
+    residual = _flow_residuals(joined)
     candidates = []
     for lag in range(0, 31, 5):
         shifted_target = residual["target"].copy()
